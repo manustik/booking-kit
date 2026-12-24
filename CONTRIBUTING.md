@@ -42,9 +42,19 @@ security issue, follow [SECURITY.md](SECURITY.md) — **never open a public issu
 
 ## Development setup
 
-- Rust **1.89+** (edition 2024). Use a stable toolchain with the `rustfmt` and `clippy`
-  components (`rustup component add rustfmt clippy`).
-- Works on Linux, macOS and Windows (the MSRV and test suite run on all three in CI).
+- Rust **1.89+** (edition 2024) with the `rustfmt` and `clippy` components
+  (`rustup component add rustfmt clippy`).
+- The **canonical toolchain** used by CI for formatting, clippy and docs is **1.100.1**; a second CI
+  job runs the test suite on the MSRV **1.89.0**. Any toolchain in between works for development: if
+  local formatting or lints differ from CI, install the canonical version with
+  `rustup toolchain install 1.100.1` and run e.g. `cargo +1.100.1 clippy --workspace --all-targets
+  --locked -- -D warnings`. Upgrading the canonical version or the MSRV is a deliberate PR that
+  updates `Cargo.toml` (`rust-version`), this file, the CI workflow and `CHANGELOG.md`.
+- No `rust-toolchain.toml` is committed on purpose: it cannot express "GNU on Windows without Visual
+  Studio, MSVC where installed, native elsewhere", so pinning happens in CI instead of forcing a
+  host ABI on contributors.
+- Works on Linux, macOS and Windows. On Windows, use whichever rustup default toolchain you already
+  have (GNU needs no extra software; MSVC requires Visual Studio C++ Build Tools).
 - No database, Docker or network access is needed for the default workspace.
 
 ```sh

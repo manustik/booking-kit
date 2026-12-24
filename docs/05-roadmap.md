@@ -155,9 +155,14 @@ is a real automation pain; not part of the Rust kernel.
   check` (license allow-list, bans, registry sources).
 - **Repository rules on `main`:** pull request required, required check `ci`, linear history (no
   merge commits), conversation resolution required, no force pushes, no branch deletion.
-- **CI (`.github/workflows/ci.yml`):** `rustfmt --check`, `clippy --locked -- -D warnings`,
-  `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with `RUSTDOCFLAGS=-D warnings`;
-  minimal `contents: read` permissions and per-ref concurrency cancellation.
+- **CI (`.github/workflows/ci.yml`):** two required jobs:
+  - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
+    warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
+    `RUSTDOCFLAGS=-D warnings`;
+  - `msrv` on **1.89.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`).
+  Minimal `contents: read` permissions and per-ref concurrency cancellation. No
+  `rust-toolchain.toml` is committed so each contributor uses their host's default toolchain;
+  canonical pinning lives in CI.
 - **"Good first issue"** labels for DST edge cases, store adapters, docs examples.
 - **Release cadence:** small, frequent; one flagship repo, issues triaged weekly. Crates.io tokens,
   Dependabot secrets and registry credentials are secrets: register them in the global

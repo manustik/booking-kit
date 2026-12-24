@@ -19,8 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+      # Canonical toolchain: formatting, clippy and docs are checked with this exact version.
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt, clippy
 
@@ -40,3 +41,21 @@ jobs:
         run: cargo doc --no-deps --workspace --locked
         env:
           RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Minimum supported Rust version declared in Cargo.toml (workspace.package.rust-version).
+      - name: Install MSRV toolchain (1.89.0)
+        uses: dtolnay/rust-toolchain@1.89.0
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: msrv
+
+      - name: tests on MSRV
+        run: cargo test --workspace --locked
