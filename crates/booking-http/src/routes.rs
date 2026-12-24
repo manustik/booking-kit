@@ -5,7 +5,8 @@ use crate::backend::IdempotencyBegin;
 use crate::dto::{
     AvailabilityCheckRequest, AvailabilityCheckResponse, CancelBookingRequest, ConfirmHoldRequest,
     CreateBookingRequest, CreateHoldRequest, CreateResourceRequest, EventsResponse, PageResponse,
-    ResourceListResponse, ScheduleRequest, SlotQueryRequest, SlotsResponse, UpdateResourceRequest,
+    RescheduleBookingRequest, ResourceListResponse, ScheduleRequest, SlotQueryRequest,
+    SlotsResponse, UpdateResourceRequest,
 };
 use crate::error::{ApiError, ProblemDetails};
 use axum::Json;
@@ -14,12 +15,13 @@ use axum::extract::rejection::QueryRejection;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
-use axum::response::Response;
+use axum::middleware::Next;
+use axum::response::{IntoResponse, Response};
 use booking_core::{
     AvailabilityQuery, Booking, BookingFilter, BookingId, BookingStatus, CancelBooking,
-    ConfirmHold, CreateBooking, CreateHold, CreateResource, EventSeq, Hold, HoldId, Resource,
-    ResourceFilter, ResourceId, ResourceKind, Schedule, SetSchedule, SlotQuery, TenantId,
-    TimeRange, Timestamp, UpdateResource,
+    ConfirmHold, CreateBooking, CreateHold, CreateResource, EventSeq, Hold, HoldId,
+    RescheduleBooking, Resource, ResourceFilter, ResourceId, ResourceKind, Schedule, SetSchedule,
+    SlotQuery, TenantId, TimeRange, Timestamp, UpdateResource,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -273,6 +275,52 @@ pub(crate) async fn readyz(State(state): State<AppState>) -> Result<Json<Value>,
 }
 
 // ---------------------------------------------------------------------------------------------
+// Cross-cutting middleware and metrics
+// ---------------------------------------------------------------------------------------------
+
+/// Middleware that records Prometheus counters and emits one structured log line per request.
+pub(crate) async fn track_metrics(
+    State(state): State<AppState>,
+    request: axum::extract::Request,
+    next: Next,
+) -> Response {
+    let method = request.method().clone();
+    let path = request.uri().path().to_string();
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    let status = response.status();
+    state.metrics().record(status);
+    tracing::info!(
+        method = %method,
+        path = %path,
+        status = status.as_u16(),
+        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+        "http_request"
+    );
+    response
+}
+
+/// Prometheus metrics in text exposition format (no authentication; expose it on a private
+/// network or scrape it from inside the deployment).
+#[utoipa::path(
+    get,
+    path = "/metrics",
+    tag = "health",
+    responses((status = 200, description = "Prometheus text exposition format", body = String, content_type = "text/plain"))
+)]
+pub(crate) async fn metrics(State(state): State<AppState>) -> Response {
+    let body = state.metrics().render_prometheus();
+    (
+        [(
+            header::CONTENT_TYPE,
+            "text/plain; version=0.0.4; charset=utf-8",
+        )],
+        body,
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
 // Resources and schedules
 // ---------------------------------------------------------------------------------------------
 
@@ -401,6 +449,40 @@ pub(crate) async fn update_resource(
             policy: request.policy,
             active: request.active,
             metadata: request.metadata,
+        })
+        .await?;
+    Ok(Json(resource))
+}
+
+/// Soft-delete a resource (`active = false`, idempotent). Existing holds and bookings stay
+/// valid; new holds/bookings are rejected with `resource_inactive`. Resources are never
+/// hard-deleted through the API.
+#[utoipa::path(
+    delete,
+    path = "/v1/resources/{id}",
+    tag = "resources",
+    params(("id" = String, Path, description = "Resource id")),
+    responses(
+        (status = 200, description = "Deactivated resource", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 401, description = "Unauthorized", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn delete_resource(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Resource>, ApiError> {
+    let id = parse_id::<ResourceId>(&raw_id, "id")?;
+    let resource = state
+        .service()
+        .update_resource(UpdateResource {
+            tenant_id: tenant,
+            resource_id: id,
+            name: None,
+            policy: None,
+            active: Some(false),
+            metadata: None,
         })
         .await?;
     Ok(Json(resource))
@@ -875,6 +957,56 @@ pub(crate) async fn cancel_booking(
     .await
 }
 
+/// Atomically reschedule a confirmed booking (keeps its id and metadata; supports
+/// `Idempotency-Key`).
+#[utoipa::path(
+    post,
+    path = "/v1/bookings/{id}/reschedule",
+    tag = "bookings",
+    params(("id" = String, Path, description = "Booking id")),
+    request_body = RescheduleBookingRequest,
+    responses(
+        (status = 200, description = "Rescheduled booking", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 409, description = "Insufficient capacity, invalid transition or idempotency conflict", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn reschedule_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let booking_id = parse_id::<BookingId>(&raw_id, "id")?;
+    let key = idempotency_key(&headers)?;
+    let scope = format!("POST /v1/bookings/{booking_id}/reschedule");
+    let operation = || async {
+        let request: RescheduleBookingRequest = parse_body(&body)?;
+        state
+            .service()
+            .reschedule_booking(RescheduleBooking {
+                tenant_id: tenant,
+                booking_id,
+                allocations: request.allocations,
+                allow_outside_schedule: request.allow_outside_schedule,
+            })
+            .await
+            .map_err(ApiError::from)
+    };
+    run_idempotent(
+        &state,
+        tenant,
+        &scope,
+        key.as_deref(),
+        &body,
+        StatusCode::OK,
+        operation,
+    )
+    .await
+}
+
 /// Mark a booking as completed.
 #[utoipa::path(
     post,
@@ -973,10 +1105,12 @@ pub(crate) async fn list_events(
     paths(
         healthz,
         readyz,
+        metrics,
         create_resource,
         list_resources,
         get_resource,
         update_resource,
+        delete_resource,
         put_schedule,
         get_schedule,
         find_slots,
@@ -989,6 +1123,7 @@ pub(crate) async fn list_events(
         list_bookings,
         get_booking,
         cancel_booking,
+        reschedule_booking,
         complete_booking,
         no_show_booking,
         list_events
@@ -1004,6 +1139,7 @@ pub(crate) async fn list_events(
         CreateHoldRequest,
         ConfirmHoldRequest,
         CreateBookingRequest,
+        RescheduleBookingRequest,
         CancelBookingRequest
     ))
 )]

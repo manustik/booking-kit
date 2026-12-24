@@ -11,9 +11,10 @@ use std::time::Duration;
 use booking_core::{
     AllocationRequest, AvailabilityQuery, BookingFilter, BookingId, BookingService, BookingStatus,
     CancelBooking, CivilWindow, Clock, ConfirmHold, CreateBooking, CreateHold, CreateResource,
-    Error, EventKind, Hold, HoldStatus, Resource, ResourceId, ResourceKind, ResourcePolicy,
-    Schedule, ScheduleException, ServiceConfig, SetSchedule, SlotQuery, Store, TenantId, TimeRange,
-    Timestamp, UnavailableReason, UpdateResource, Weekday, WeeklyWindow, resolve_schedule_windows,
+    Error, EventKind, Hold, HoldStatus, RescheduleBooking, Resource, ResourceId, ResourceKind,
+    ResourcePolicy, Schedule, ScheduleException, ServiceConfig, SetSchedule, SlotQuery, Store,
+    TenantId, TimeRange, Timestamp, UnavailableReason, UpdateResource, Weekday, WeeklyWindow,
+    resolve_schedule_windows,
 };
 use jiff::civil;
 use serde_json::{Value, json};
@@ -174,6 +175,7 @@ where
     capacity_pools_and_multi_resource(&factory).await;
     availability_queries_and_slots(&factory).await;
     events_and_listing(&factory).await;
+    rescheduling_lifecycle(&factory).await;
     concurrency_no_overbooking(&factory).await;
 }
 
@@ -1695,7 +1697,306 @@ where
 }
 
 // ---------------------------------------------------------------------------------------------
-// 8. Concurrency: never overbook the last unit
+// 8. Rescheduling: atomic swap, capacity release, rollback on failure
+// ---------------------------------------------------------------------------------------------
+
+async fn rescheduling_lifecycle<S, F>(factory: &F)
+where
+    S: Store + Clone + 'static,
+    F: Fn() -> S,
+{
+    let h = harness(factory).await;
+    let tenant = tenant_a();
+    let resource = setup_workshop(&h, tenant, "staff", "Ana", ResourcePolicy::default()).await;
+
+    let booking = h
+        .service
+        .create_booking(CreateBooking {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            allow_outside_schedule: false,
+            metadata: json!({"customer": "c1"}),
+        })
+        .await
+        .expect("create booking");
+    let original_created_at = booking.created_at;
+
+    // Move 07:00-08:00 -> 08:00-09:00.
+    let rescheduled = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T08:00:00Z",
+                "2026-07-14T09:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await
+        .expect("reschedule");
+    assert_eq!(rescheduled.id, booking.id);
+    assert_eq!(rescheduled.status, BookingStatus::Confirmed);
+    assert_eq!(rescheduled.created_at, original_created_at);
+    assert_eq!(rescheduled.updated_at, ts(NOW));
+    assert_eq!(rescheduled.metadata, json!({"customer": "c1"}));
+    assert_eq!(rescheduled.allocations.len(), 1);
+    assert_eq!(
+        rescheduled.allocations[0].starts_at,
+        ts("2026-07-14T08:00:00Z")
+    );
+    assert_eq!(
+        rescheduled.allocations[0].ends_at,
+        ts("2026-07-14T09:00:00Z")
+    );
+    assert_eq!(
+        h.service
+            .get_booking(tenant, booking.id)
+            .await
+            .expect("get"),
+        rescheduled
+    );
+
+    // The old slot is free and the new slot is blocked.
+    let old_slot_hold = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("old slot released");
+    let new_slot = h
+        .service
+        .create_booking(CreateBooking {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T08:00:00Z",
+                "2026-07-14T09:00:00Z",
+            )],
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await;
+    assert!(matches!(new_slot, Err(Error::InsufficientCapacity(id)) if id == resource.id));
+
+    // Event records the new booking and the previous allocations.
+    let events = h
+        .service
+        .list_events(tenant, None, 100)
+        .await
+        .expect("events");
+    assert_eq!(events.len(), 3, "events: {events:?}");
+    assert_eq!(events[0].kind, EventKind::BookingCreated);
+    assert_eq!(events[1].kind, EventKind::BookingRescheduled);
+    assert_eq!(events[2].kind, EventKind::HoldCreated);
+    assert_eq!(events[1].payload["booking"]["id"], json!(booking.id));
+    assert_eq!(
+        events[1].payload["previous_allocations"][0]["starts_at"],
+        "2026-07-14T07:00:00Z"
+    );
+    assert_eq!(
+        events[1].payload["booking"]["allocations"][0]["starts_at"],
+        "2026-07-14T08:00:00Z"
+    );
+
+    // Occupy 09:00-10:00, then a failed reschedule must leave everything untouched.
+    let other = h
+        .service
+        .create_booking(CreateBooking {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T09:00:00Z",
+                "2026-07-14T10:00:00Z",
+            )],
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("second booking");
+    let event_count_before = h
+        .service
+        .list_events(tenant, None, 100)
+        .await
+        .unwrap()
+        .len();
+    let failed = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T09:00:00Z",
+                "2026-07-14T10:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(failed, Err(Error::InsufficientCapacity(id)) if id == resource.id));
+    let unchanged = h
+        .service
+        .get_booking(tenant, booking.id)
+        .await
+        .expect("get");
+    assert_eq!(unchanged, rescheduled, "failed reschedule must be a no-op");
+    assert_eq!(
+        h.service
+            .list_events(tenant, None, 100)
+            .await
+            .unwrap()
+            .len(),
+        event_count_before,
+        "failed reschedule must not emit events"
+    );
+
+    // Outside-schedule new allocations fail validation and keep the old ones.
+    let failed_schedule = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T16:00:00Z",
+                "2026-07-14T17:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(failed_schedule, Err(Error::OutsideSchedule(id)) if id == resource.id));
+    assert_eq!(
+        h.service
+            .get_booking(tenant, booking.id)
+            .await
+            .expect("get"),
+        rescheduled
+    );
+
+    // Overlapping allocations in the same reschedule request are rejected.
+    let overlapping = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: booking.id,
+            allocations: vec![
+                alloc(&resource, "2026-07-14T11:00:00Z", "2026-07-14T12:00:00Z"),
+                alloc(&resource, "2026-07-14T11:30:00Z", "2026-07-14T12:30:00Z"),
+            ],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(overlapping, Err(Error::OverlappingAllocations(id)) if id == resource.id));
+
+    // Completed bookings cannot be rescheduled.
+    let completed = h
+        .service
+        .complete_booking(tenant, booking.id)
+        .await
+        .expect("complete");
+    assert_eq!(completed.status, BookingStatus::Completed);
+    let after_complete = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T11:00:00Z",
+                "2026-07-14T12:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(
+        after_complete,
+        Err(Error::InvalidTransition {
+            from: BookingStatus::Completed,
+            to: BookingStatus::Confirmed
+        })
+    ));
+
+    // Cancelled bookings cannot be rescheduled either.
+    h.service
+        .cancel_booking(CancelBooking {
+            tenant_id: tenant,
+            booking_id: other.id,
+            reason: None,
+        })
+        .await
+        .expect("cancel other");
+    let after_cancel = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: other.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T11:00:00Z",
+                "2026-07-14T12:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(
+        after_cancel,
+        Err(Error::InvalidTransition {
+            from: BookingStatus::Cancelled,
+            to: BookingStatus::Confirmed
+        })
+    ));
+    h.service
+        .release_hold(tenant, old_slot_hold.id)
+        .await
+        .expect("release hold");
+
+    // Unknown booking -> NotFound; cross-tenant -> NotFound.
+    let missing = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: BookingId::new(),
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T11:00:00Z",
+                "2026-07-14T12:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(missing, Err(Error::NotFound)));
+    let cross_tenant = h
+        .service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant_b(),
+            booking_id: booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T11:00:00Z",
+                "2026-07-14T12:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await;
+    assert!(matches!(cross_tenant, Err(Error::NotFound)));
+}
+
+// ---------------------------------------------------------------------------------------------
+// 9. Concurrency: never overbook the last unit
 // ---------------------------------------------------------------------------------------------
 
 async fn concurrency_no_overbooking<S, F>(factory: &F)

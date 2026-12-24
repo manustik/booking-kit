@@ -128,6 +128,7 @@ fn event_kind_to_str(kind: EventKind) -> &'static str {
         EventKind::BookingCancelled => "booking.cancelled",
         EventKind::BookingCompleted => "booking.completed",
         EventKind::BookingNoShow => "booking.no_show",
+        EventKind::BookingRescheduled => "booking.rescheduled",
     }
 }
 
@@ -140,6 +141,7 @@ fn event_kind_from_str(value: &str) -> Result<EventKind, StoreError> {
         "booking.cancelled" => Ok(EventKind::BookingCancelled),
         "booking.completed" => Ok(EventKind::BookingCompleted),
         "booking.no_show" => Ok(EventKind::BookingNoShow),
+        "booking.rescheduled" => Ok(EventKind::BookingRescheduled),
         other => Err(backend(format!("invalid event kind in store: {other}"))),
     }
 }
@@ -322,11 +324,21 @@ async fn load_allocations(
     tenant: TenantId,
     owner_column: &'static str,
     owner_id: &str,
+    prefer_active: bool,
 ) -> Result<Vec<Allocation>, StoreError> {
+    // For bookings, active rows are the current allocations (rescheduling deactivates old rows);
+    // if there are no active rows (cancelled booking) fall back to the historical rows.
+    let active_filter = if prefer_active {
+        "AND (active = 1 OR NOT EXISTS (SELECT 1 FROM resource_allocations a2 \
+             WHERE a2.tenant_id = resource_allocations.tenant_id \
+               AND a2.booking_id = resource_allocations.booking_id AND a2.active = 1)) "
+    } else {
+        ""
+    };
     let sql = format!(
         "SELECT resource_id, starts_at_us, ends_at_us, blocked_start_us, blocked_end_us, COUNT(*) AS units \
          FROM resource_allocations \
-         WHERE tenant_id = ? AND {owner_column} = ? \
+         WHERE tenant_id = ? AND {owner_column} = ? {active_filter}\
          GROUP BY allocation_index, resource_id \
          ORDER BY allocation_index"
     );
@@ -867,7 +879,7 @@ impl StoreTx for SqliteTx {
             return Ok(None);
         };
         let mut hold = hold_from_row(&row)?;
-        hold.allocations = load_allocations(tx, tenant, "hold_id", &id_s).await?;
+        hold.allocations = load_allocations(tx, tenant, "hold_id", &id_s, false).await?;
         Ok(Some(hold))
     }
 
@@ -969,7 +981,7 @@ impl StoreTx for SqliteTx {
             return Ok(None);
         };
         let mut booking = booking_from_row(&row)?;
-        booking.allocations = load_allocations(tx, tenant, "booking_id", &id_s).await?;
+        booking.allocations = load_allocations(tx, tenant, "booking_id", &id_s, true).await?;
         Ok(Some(booking))
     }
 
@@ -1028,7 +1040,7 @@ impl StoreTx for SqliteTx {
             let mut booking = booking_from_row(row)?;
             let id_s = booking.id.to_string();
             booking.allocations =
-                load_allocations(tx, filter.tenant_id, "booking_id", &id_s).await?;
+                load_allocations(tx, filter.tenant_id, "booking_id", &id_s, true).await?;
             bookings.push(booking);
         }
         Ok(bookings)
@@ -1104,6 +1116,44 @@ impl StoreTx for SqliteTx {
             .execute(&mut **tx)
             .await
             .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    async fn deactivate_booking_allocations(
+        &mut self,
+        tenant: TenantId,
+        booking_id: BookingId,
+    ) -> Result<(), StoreError> {
+        let tx = self.tx()?;
+        sqlx::query(
+            "UPDATE resource_allocations SET active = 0 \
+             WHERE tenant_id = ? AND booking_id = ? AND active = 1",
+        )
+        .bind(tenant.to_string())
+        .bind(booking_id.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn update_booking_reschedule(
+        &mut self,
+        tenant: TenantId,
+        booking: &Booking,
+    ) -> Result<(), StoreError> {
+        let tx = self.tx()?;
+        let result =
+            sqlx::query("UPDATE bookings SET updated_at_us = ? WHERE id = ? AND tenant_id = ?")
+                .bind(ts_to_us(booking.updated_at))
+                .bind(booking.id.to_string())
+                .bind(tenant.to_string())
+                .execute(&mut **tx)
+                .await
+                .map_err(db_err)?;
+        if result.rows_affected() != 1 {
+            return Err(backend("booking to update does not exist"));
         }
         Ok(())
     }

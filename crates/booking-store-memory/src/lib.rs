@@ -485,6 +485,42 @@ impl StoreTx for MemoryTx {
         Ok(())
     }
 
+    async fn deactivate_booking_allocations(
+        &mut self,
+        tenant: TenantId,
+        booking_id: BookingId,
+    ) -> Result<(), StoreError> {
+        let state = self.state_mut();
+        for row in &mut state.allocations {
+            if row.active
+                && row.tenant_id == tenant
+                && row.owner == AllocationOwner::Booking(booking_id)
+            {
+                row.active = false;
+            }
+        }
+        Ok(())
+    }
+
+    async fn update_booking_reschedule(
+        &mut self,
+        tenant: TenantId,
+        booking: &Booking,
+    ) -> Result<(), StoreError> {
+        let state = self.state_mut();
+        let Some(existing) = state.bookings.get(&booking.id) else {
+            return Err(StoreError::Backend(format!(
+                "booking {} does not exist",
+                booking.id
+            )));
+        };
+        if existing.tenant_id != tenant {
+            return Err(StoreError::Backend("booking tenant mismatch".into()));
+        }
+        state.bookings.insert(booking.id, booking.clone());
+        Ok(())
+    }
+
     async fn append_events(&mut self, events: &[NewEvent]) -> Result<(), StoreError> {
         let state = self.state_mut();
         for event in events {

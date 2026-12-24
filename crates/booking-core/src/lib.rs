@@ -43,8 +43,8 @@ pub use schedule::{
 };
 pub use service::{
     BookingService, CancelBooking, Clock, ConfirmHold, CreateBooking, CreateHold, CreateResource,
-    MAX_EVENT_PAGE, MAX_SLOT_QUERY_RESOURCES, Page, ServiceConfig, SetSchedule, SystemClock,
-    UpdateResource,
+    MAX_EVENT_PAGE, MAX_SLOT_QUERY_RESOURCES, Page, RescheduleBooking, ServiceConfig, SetSchedule,
+    SystemClock, UpdateResource,
 };
 pub use store::{
     AllocationOwner, AllocationRow, BookingCursor, BookingFilter, PageRequest, Store, StoreTx,

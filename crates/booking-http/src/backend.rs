@@ -21,6 +21,13 @@ pub struct CreatedApiKey {
     pub key: String,
 }
 
+/// Summary returned by [`Backend::sweep`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SweepReport {
+    pub idempotency_keys_deleted: u64,
+    pub outbox_events_deleted: u64,
+}
+
 /// Decision returned when starting an idempotent operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IdempotencyBegin {
@@ -545,6 +552,88 @@ impl Backend {
             }
         }
         Ok(())
+    }
+
+    /// Maintenance pass:
+    /// 1. purges expired holds through a write transaction (marks them `expired` and releases
+    ///    their allocations);
+    /// 2. deletes expired idempotency keys;
+    /// 3. when `outbox_retention_days` is set, deletes outbox events older than that many days.
+    pub async fn sweep(
+        &self,
+        now: Timestamp,
+        outbox_retention_days: Option<u64>,
+    ) -> Result<SweepReport, StoreError> {
+        let mut tx = self.begin().await?;
+        tx.purge_expired_holds(now).await?;
+        tx.commit().await?;
+
+        let outbox_cutoff_ms = outbox_retention_days.map(|days| {
+            let retention_ms = i64::try_from(days)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(86_400_000);
+            now.as_millisecond().saturating_sub(retention_ms)
+        });
+
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let pool = store.pool();
+                let now_us = now.as_microsecond();
+                let idempotency_keys_deleted =
+                    sqlx::query("DELETE FROM idempotency_keys WHERE expires_at_us <= ?")
+                        .bind(now_us)
+                        .execute(pool)
+                        .await
+                        .map_err(db_backend)?
+                        .rows_affected();
+                let outbox_events_deleted = match outbox_cutoff_ms {
+                    Some(cutoff_ms) => {
+                        sqlx::query("DELETE FROM outbox_events WHERE occurred_at_us < ?")
+                            .bind(cutoff_ms.saturating_mul(1000))
+                            .execute(pool)
+                            .await
+                            .map_err(db_backend)?
+                            .rows_affected()
+                    }
+                    None => 0,
+                };
+                Ok(SweepReport {
+                    idempotency_keys_deleted,
+                    outbox_events_deleted,
+                })
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let pool = store.pool();
+                let now_pg = pg_ts(now)?;
+                let idempotency_keys_deleted =
+                    sqlx::query("DELETE FROM idempotency_keys WHERE expires_at <= $1")
+                        .bind(now_pg)
+                        .execute(pool)
+                        .await
+                        .map_err(db_backend)?
+                        .rows_affected();
+                let outbox_events_deleted = match outbox_cutoff_ms {
+                    Some(cutoff_ms) => {
+                        let cutoff_ts = Timestamp::from_millisecond(cutoff_ms)
+                            .map_err(|err| StoreError::Backend(err.to_string()))?;
+                        let cutoff_pg = pg_ts(cutoff_ts)?;
+                        sqlx::query("DELETE FROM outbox_events WHERE occurred_at < $1")
+                            .bind(cutoff_pg)
+                            .execute(pool)
+                            .await
+                            .map_err(db_backend)?
+                            .rows_affected()
+                    }
+                    None => 0,
+                };
+                Ok(SweepReport {
+                    idempotency_keys_deleted,
+                    outbox_events_deleted,
+                })
+            }
+        }
     }
 
     /// Releases an in-progress idempotency key after a failed attempt.

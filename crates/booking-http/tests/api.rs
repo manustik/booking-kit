@@ -42,6 +42,7 @@ struct TestApp {
     tenant_b: TenantId,
     token_a: String,
     token_b: String,
+    backend: Backend,
 }
 
 const NOW: &str = "2026-07-14T06:00:00Z"; // Tuesday 08:00 Europe/Andorra (CEST)
@@ -67,7 +68,11 @@ async fn test_app() -> TestApp {
         .create_api_key(tenant_b, Some("test-b"), clock.now())
         .await
         .expect("key b");
-    let service = BookingService::new(backend, Arc::new(clock.clone()), ServiceConfig::default());
+    let service = BookingService::new(
+        backend.clone(),
+        Arc::new(clock.clone()),
+        ServiceConfig::default(),
+    );
     let router = build_router(service);
     TestApp {
         _dir: dir,
@@ -76,7 +81,17 @@ async fn test_app() -> TestApp {
         tenant_b,
         token_a: key_a.key,
         token_b: key_b.key,
+        backend,
     }
+}
+
+fn metric_value(text: &str, prefix: &str) -> u64 {
+    text.lines()
+        .find_map(|line| {
+            line.strip_prefix(prefix)
+                .and_then(|rest| rest.trim().parse::<u64>().ok())
+        })
+        .unwrap_or_else(|| panic!("metric {prefix:?} not found in:\n{text}"))
 }
 
 #[derive(Debug)]
@@ -1418,6 +1433,376 @@ async fn multi_tenant_isolation_api() {
         app.tenant_b.to_string(),
         "00000000-0000-0000-0000-00000000000b"
     );
+}
+
+#[tokio::test]
+async fn reschedule_soft_delete_and_metrics() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    let created = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/bookings",
+            Some(&token),
+            &[],
+            json!({
+                "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+                "metadata": {"customer": "c1"}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let booking_id = created.body["id"].as_str().unwrap().to_string();
+
+    // Reschedule with idempotency key: 07:00-08:00Z -> 08:00-09:00Z.
+    let reschedule_usl = format!("/v1/bookings/{booking_id}/reschedule");
+    let reschedule_body = json!({
+        "allocations": [allocation(&resource_id, "2026-07-14T08:00:00Z", "2026-07-14T09:00:00Z")]
+    });
+    let reschedule_key = [("Idempotency-Key", "resched-1")];
+    let rescheduled = send(
+        &app,
+        json_request(
+            Method::POST,
+            &reschedule_usl,
+            Some(&token),
+            &reschedule_key,
+            reschedule_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(rescheduled.status, StatusCode::OK, "{:?}", rescheduled.body);
+    assert_eq!(rescheduled.body["id"], json!(booking_id));
+    assert_eq!(rescheduled.body["status"], "confirmed");
+    assert_eq!(
+        rescheduled.body["allocations"][0]["starts_at"],
+        "2026-07-14T08:00:00Z"
+    );
+    assert_eq!(
+        rescheduled.body["allocations"][0]["ends_at"],
+        "2026-07-14T09:00:00Z"
+    );
+    assert_eq!(rescheduled.body["metadata"], json!({"customer": "c1"}));
+    assert_eq!(rescheduled.body["updated_at"], NOW);
+    assert_eq!(rescheduled.body["created_at"], NOW);
+
+    let replay = send(
+        &app,
+        json_request(
+            Method::POST,
+            &reschedule_usl,
+            Some(&token),
+            &reschedule_key,
+            reschedule_body,
+        ),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::OK);
+    assert!(replay.replayed());
+    assert_eq!(replay.body, rescheduled.body);
+
+    // Old slot free, new slot blocked.
+    let availability = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/check",
+            Some(&token),
+            &[],
+            json!({"items": [
+                {"resource_id": resource_id, "during": {"start": "2026-07-14T07:00:00Z", "end": "2026-07-14T08:00:00Z"}, "units": 1},
+                {"resource_id": resource_id, "during": {"start": "2026-07-14T08:00:00Z", "end": "2026-07-14T09:00:00Z"}, "units": 1}
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(availability.status, StatusCode::OK);
+    assert_eq!(availability.body["results"][0]["available"], true);
+    assert_eq!(availability.body["results"][1]["available"], false);
+    assert_eq!(
+        availability.body["results"][1]["reason"],
+        "insufficient_capacity"
+    );
+
+    let events = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    let kinds: Vec<&str> = events.body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, vec!["booking.created", "booking.rescheduled"]);
+    assert_eq!(
+        events.body["events"][1]["payload"]["previous_allocations"][0]["starts_at"],
+        "2026-07-14T07:00:00Z"
+    );
+
+    // Occupy 09:00-10:00Z; failed reschedule must keep the booking untouched and add no event.
+    let other = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/bookings",
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T09:00:00Z", "2026-07-14T10:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(other.status, StatusCode::CREATED);
+    let failed = send(
+        &app,
+        json_request(
+            Method::POST,
+            &reschedule_usl,
+            Some(&token),
+            &[("Idempotency-Key", "resched-2")],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T09:00:00Z", "2026-07-14T10:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(failed.status, StatusCode::CONFLICT);
+    assert_eq!(failed.code(), "insufficient_capacity");
+
+    let fetched = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/bookings/{booking_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(fetched.body, rescheduled.body);
+    let events_after_failure = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    assert_eq!(
+        events_after_failure.body["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|event| event["kind"] == "booking.rescheduled")
+            .count(),
+        1
+    );
+
+    // Completed bookings cannot be rescheduled.
+    let _ = send(
+        &app,
+        request(
+            Method::POST,
+            &format!("/v1/bookings/{booking_id}/complete"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    let after_complete = send(
+        &app,
+        json_request(
+            Method::POST,
+            &reschedule_usl,
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T11:00:00Z", "2026-07-14T12:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(after_complete.status, StatusCode::CONFLICT);
+    assert_eq!(after_complete.code(), "invalid_transition");
+
+    // Soft delete: resource becomes inactive; existing bookings stay readable; new ones rejected.
+    let deleted = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/resources/{resource_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(deleted.status, StatusCode::OK, "{:?}", deleted.body);
+    assert_eq!(deleted.body["active"], false);
+    let deleted_again = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/resources/{resource_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(deleted_again.status, StatusCode::OK);
+    assert_eq!(deleted_again.body["active"], false);
+    let booking_still_there = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/bookings/{booking_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(booking_still_there.status, StatusCode::OK);
+
+    let rejected = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T11:00:00Z", "2026-07-14T12:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(rejected.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(rejected.code(), "resource_inactive");
+
+    let delete_missing = send(
+        &app,
+        request(
+            Method::DELETE,
+            "/v1/resources/0198c3c4-0000-7000-8000-000000000000",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(delete_missing.status, StatusCode::NOT_FOUND);
+
+    // Metrics: public, text exposition format, counters advance across requests.
+    let unauthorized = send(
+        &app,
+        request(Method::POST, "/v1/resources", None, &[], None),
+    )
+    .await;
+    assert_eq!(unauthorized.status, StatusCode::UNAUTHORIZED);
+
+    let first = send(&app, request(Method::GET, "/metrics", None, &[], None)).await;
+    assert_eq!(first.status, StatusCode::OK);
+    assert_eq!(
+        first.headers.get(header::CONTENT_TYPE).unwrap(),
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
+    let text = first.body.as_str().expect("metrics text");
+    let first_total = metric_value(text, "bookingd_http_requests_total ");
+    assert!(first_total >= 1, "{text}");
+    // 409 (failed reschedule) + 409 (completed reschedule) + 422 (inactive hold) + 404 (missing
+    // delete) + 401 (missing auth).
+    assert_eq!(
+        metric_value(text, "bookingd_http_responses_total{class=\"4xx\"} "),
+        5
+    );
+    assert_eq!(
+        metric_value(text, "bookingd_http_responses_total{class=\"5xx\"} "),
+        0
+    );
+    assert!(metric_value(text, "bookingd_http_responses_total{class=\"2xx\"} ") >= 1);
+
+    let health = send(&app, request(Method::GET, "/healthz", None, &[], None)).await;
+    assert_eq!(health.status, StatusCode::OK);
+    let second = send(&app, request(Method::GET, "/metrics", None, &[], None)).await;
+    let text2 = second.body.as_str().expect("metrics text");
+    // The first /metrics response itself is counted after being rendered, plus /healthz.
+    assert_eq!(
+        metric_value(text2, "bookingd_http_requests_total "),
+        first_total + 2
+    );
+}
+
+#[tokio::test]
+async fn sweep_prunes_expired_idempotency_keys_and_old_outbox_events() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    let created = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[("Idempotency-Key", "sweep-hold")],
+            json!({
+                "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+                "ttl_ms": 60_000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    let hold_id = created.body["id"].as_str().unwrap().to_string();
+
+    // 25 h later: hold and idempotency key are expired; outbox retention not requested.
+    app.clock.advance(25 * 60 * 60 * 1000);
+    let report = app
+        .backend
+        .sweep(app.clock.now(), None)
+        .await
+        .expect("sweep");
+    assert!(report.idempotency_keys_deleted >= 1, "{report:?}");
+    assert_eq!(report.outbox_events_deleted, 0);
+
+    let hold = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/holds/{hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(hold.status, StatusCode::OK);
+    assert_eq!(hold.body["status"], "expired");
+
+    let events_before = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    assert!(!events_before.body["events"].as_array().unwrap().is_empty());
+
+    // 40 more days: events are older than the 30-day retention and get pruned.
+    app.clock.advance(40 * 24 * 60 * 60 * 1000);
+    let report = app
+        .backend
+        .sweep(app.clock.now(), Some(30))
+        .await
+        .expect("sweep with retention");
+    assert!(report.outbox_events_deleted >= 1, "{report:?}");
+
+    let events_after = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    assert_eq!(events_after.status, StatusCode::OK);
+    assert_eq!(events_after.body["events"], json!([]));
+    assert!(events_after.body["next_after"].is_null());
 }
 
 #[test]

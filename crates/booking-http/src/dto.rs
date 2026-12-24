@@ -103,6 +103,14 @@ pub struct CreateBookingRequest {
     pub metadata: Value,
 }
 
+#[derive(Debug, Clone, Deserialize, ToSchema)]
+pub struct RescheduleBookingRequest {
+    #[schema(value_type = Vec<Object>)]
+    pub allocations: Vec<AllocationRequest>,
+    #[serde(default)]
+    pub allow_outside_schedule: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, ToSchema)]
 pub struct CancelBookingRequest {
     #[serde(default)]

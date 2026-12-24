@@ -132,6 +132,15 @@ pub struct CancelBooking {
     pub reason: Option<String>,
 }
 
+/// Replace the allocations of a confirmed booking atomically (same booking id, new time/resources).
+#[derive(Debug, Clone)]
+pub struct RescheduleBooking {
+    pub tenant_id: TenantId,
+    pub booking_id: BookingId,
+    pub allocations: Vec<AllocationRequest>,
+    pub allow_outside_schedule: bool,
+}
+
 /// One page of results plus the cursor for the next page.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page<T> {
@@ -783,6 +792,82 @@ impl<S: Store> BookingService<S> {
             None,
             now,
             json!({ "booking": &updated }),
+        )])
+        .await?;
+        tx.commit().await?;
+        Ok(updated)
+    }
+
+    /// Atomically replaces the allocations of a `confirmed` booking, keeping its id, metadata and
+    /// history. The old allocations are released and the new ones validated, capacity-checked and
+    /// inserted in a single transaction; on any failure nothing changes and no event is emitted.
+    pub async fn reschedule_booking(&self, cmd: RescheduleBooking) -> Result<Booking, Error> {
+        validate_requests_shape(&cmd.allocations, self.config.max_allocations)?;
+        let now = self.clock.now();
+        let mut last_conflict: Option<String> = None;
+        for _ in 0..MAX_WRITE_ATTEMPTS {
+            match self.try_reschedule_booking(&cmd, now).await {
+                Ok(booking) => return Ok(booking),
+                Err(Error::Store(StoreError::Conflict(message))) => {
+                    last_conflict = Some(message);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(conflict_error(last_conflict))
+    }
+
+    async fn try_reschedule_booking(
+        &self,
+        cmd: &RescheduleBooking,
+        now: Timestamp,
+    ) -> Result<Booking, Error> {
+        let tenant = cmd.tenant_id;
+        let mut tx = self.store.begin().await?;
+        tx.purge_expired_holds(now).await?;
+        let Some(booking) = tx.get_booking(tenant, cmd.booking_id).await? else {
+            return Err(Error::NotFound);
+        };
+        if booking.status != BookingStatus::Confirmed {
+            return Err(Error::InvalidTransition {
+                from: booking.status,
+                to: BookingStatus::Confirmed,
+            });
+        }
+        let resources = lock_resources(tx.as_mut(), tenant, &cmd.allocations).await?;
+        let allocations = build_allocations(
+            tx.as_mut(),
+            tenant,
+            &cmd.allocations,
+            &resources,
+            cmd.allow_outside_schedule,
+            now,
+        )
+        .await?;
+
+        // Release the old rows first so the capacity check does not count the booking against
+        // itself. Everything happens inside this transaction: a failure rolls the release back.
+        tx.deactivate_booking_allocations(tenant, booking.id)
+            .await?;
+        ensure_capacity(tx.as_mut(), tenant, &resources, &allocations, now).await?;
+        tx.insert_allocations(tenant, AllocationOwner::Booking(booking.id), &allocations)
+            .await?;
+
+        let previous_allocations = booking.allocations.clone();
+        let mut updated = booking;
+        updated.allocations = allocations;
+        updated.updated_at = now;
+        tx.update_booking_reschedule(tenant, &updated).await?;
+        tx.append_events(&[new_event(
+            tenant,
+            EventKind::BookingRescheduled,
+            Some(updated.id),
+            None,
+            now,
+            json!({
+                "booking": &updated,
+                "previous_allocations": &previous_allocations
+            }),
         )])
         .await?;
         tx.commit().await?;

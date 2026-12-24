@@ -287,10 +287,11 @@ one place, and every store can be audited against the same orchestration tests.
 }
 ```
 
-- **Idempotency**: `POST` on holds, bookings, confirm and cancel accepts `Idempotency-Key`
-  (1..=255 printable ASCII without spaces). Scope = tenant + concrete method/path (parameterized
-  routes include the entity id, e.g. `POST /v1/bookings/{id}/cancel`). The request hash is the
-  SHA-256 of the raw request body bytes. Store request hash + response (24 h TTL). Rules:
+- **Idempotency**: `POST` on holds, bookings, confirm, cancel and reschedule accepts
+  `Idempotency-Key` (1..=255 printable ASCII without spaces). Scope = tenant + concrete
+  method/path (parameterized routes include the entity id, e.g.
+  `POST /v1/bookings/{id}/cancel`). The request hash is the SHA-256 of the raw request body bytes.
+  Store request hash + response (24 h TTL). Rules:
   - same key + same body within 24 h → replay the stored response (`Idempotency-Replayed: true`);
   - same key + different body → `409 idempotency_conflict`;
   - same key while first request in flight → `409 idempotency_in_progress` (client retries after a
@@ -313,6 +314,7 @@ one place, and every store can be audited against the same orchestration tests.
 | `GET` | `/v1/resources/{id}` | Get resource | `200 Resource` |
 | `GET` | `/v1/resources?kind=&active=` | List resources (not paginated) | `200 { items: Resource[] }` |
 | `PATCH` | `/v1/resources/{id}` | Update policy/name/metadata/active | `200 Resource` |
+| `DELETE` | `/v1/resources/{id}` | Soft delete (`active = false`, idempotent) | `200 Resource` |
 | `PUT` | `/v1/resources/{id}/schedule` | Replace schedule atomically | `200 Schedule` |
 | `GET` | `/v1/resources/{id}/schedule` | Get schedule | `200 Schedule` |
 | `POST` | `/v1/availability/slots` | `find_slots` | `200 { slots: Slot[] }` |
@@ -325,9 +327,11 @@ one place, and every store can be audited against the same orchestration tests.
 | `GET` | `/v1/bookings/{id}` | Get booking | `200 Booking` |
 | `GET` | `/v1/bookings?resource_id=&status=&from=&to=&limit=&cursor=` | List bookings | `200 Page<Booking>` |
 | `POST` | `/v1/bookings/{id}/cancel` | Cancel (`Idempotency-Key`) | `200 Booking` |
+| `POST` | `/v1/bookings/{id}/reschedule` | Atomically replace allocations (`Idempotency-Key`) | `200 Booking` |
 | `POST` | `/v1/bookings/{id}/complete` | Mark completed | `200 Booking` |
 | `POST` | `/v1/bookings/{id}/no-show` | Mark no-show | `200 Booking` |
 | `GET` | `/v1/events?after=&limit=` | Poll outbox | `200 { events: OutboxEvent[], next_after: number \| null }` |
+| `GET` | `/metrics` | Prometheus counters (no auth, text exposition) | `200 text/plain` |
 
 ### Example: hold → confirm
 

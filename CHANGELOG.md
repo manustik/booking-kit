@@ -9,6 +9,45 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-24
+
+Operations milestone: atomic rescheduling, resource soft-delete, Prometheus metrics, structured
+request logs, maintenance sweep and an operations guide.
+
+### Added
+
+- **Reschedule booking**:
+  - `BookingService::reschedule_booking(RescheduleBooking)` replaces the allocations of a
+    `confirmed` booking atomically; keeps id, metadata, creation time and history. Failed
+    reschedules roll back and emit no event.
+  - New store primitives `StoreTx::deactivate_booking_allocations` and
+    `StoreTx::update_booking_reschedule` (implemented in memory, SQLite and PostgreSQL);
+    rescheduling excludes the booking's own old rows from capacity checks.
+  - New event `booking.rescheduled` with `{ booking, previous_allocations }`.
+  - HTTP `POST /v1/bookings/{id}/reschedule` with `Idempotency-Key` support.
+  - Conformance scenario `rescheduling_lifecycle` (old slot released, new slot blocked, failed
+    reschedule rollback/no event, outside schedule, overlapping request, terminal states,
+    cross-tenant isolation) running against all stores.
+  - SQL reads for bookings prefer active rows and fall back to historical rows for cancelled
+    bookings, so rescheduled bookings return only current allocations.
+- **Soft delete**: `DELETE /v1/resources/{id}` sets `active = false` (idempotent, no hard delete).
+- **Maintenance**: `Backend::sweep(now, outbox_retention_days)` and
+  `bookingd sweep [--outbox-retention-days N]` print purged holds / deleted expired idempotency
+  keys / pruned outbox events counts.
+- **Observability**: `GET /metrics` (Prometheus text exposition: `bookingd_http_requests_total`,
+  `bookingd_http_responses_total{class="2xx|4xx|5xx|other"}`), request middleware recording
+  counters and structured `http_request` logs (`method`, `path`, `status`, `elapsed_ms`).
+- **Docs**: `docs/06-operations.md` (backends, reschedule/resource lifecycle, sweep, metrics,
+  logs, tuning, SQLite/PostgreSQL backup & restore, security checklist, limitations).
+- **Tests**: HTTP integration tests for reschedule/idempotency/rollback/soft-delete/metrics/sweep,
+  CLI `sweep` test, OpenAPI drift coverage for the new endpoints.
+
+### Changed
+
+- Workspace version bumped to 0.4.0.
+- `docs/02`, `docs/03`, `docs/04`, `docs/05` and README updated; PostgreSQL `btree_gist`
+  requirement is documented as mandatory (no fallback mode in the current implementation).
+
 ## [0.3.0] - 2026-12-24
 
 The reference HTTP server `bookingd` (`booking-http`), with OpenAPI contract, API-key
@@ -111,7 +150,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/manustik/booking-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/manustik/booking-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/manustik/booking-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/manustik/booking-kit/releases/tag/v0.1.0
