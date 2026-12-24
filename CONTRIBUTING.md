@@ -156,9 +156,16 @@ or a separate companion project.
 1. Move `Unreleased` items in `CHANGELOG.md` to the new version; update the compare links.
 2. Bump `version` in the workspace `Cargo.toml`.
 3. Ensure `main` is green and open a PR for the release commit (`chore(release): vX.Y.Z`).
-4. Tag `vX.Y.Z` on the merge commit and publish in dependency order: `booking-core` →
-   `booking-store-*` → `booking-http`. Registry tokens live in GitHub Actions secrets, never in the
-   repository.
+4. Tag `vX.Y.Z` on the merge commit (`git tag -a vX.Y.Z <sha> -m "vX.Y.Z: …"` +
+   `git push origin vX.Y.Z`) and wait for the `main` CI run on that commit to be green.
+5. Publish from GitHub Actions: **Actions → Publish to crates.io → Run workflow**, branch `main`,
+   input `tag = vX.Y.Z`. The workflow checks out the tag, verifies it matches the workspace version,
+   re-runs fmt/clippy/tests/docs, then publishes in dependency order:
+   `booking-core` → `booking-store-memory` → `booking-store-sqlite` →
+   `booking-store-postgres` → `booking-http` (`booking-conformance` is not published).
+   It uses the `CARGO_REGISTRY_TOKEN` secret and skips versions already on crates.io, so a retry is
+   safe. Registry tokens live in GitHub Actions secrets, never in the repository, and are recorded
+   (metadata only) in the global sensitive-data registry.
 
 ## Questions
 

@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
 description = "PostgreSQL store for booking-core with DB-enforced anti-overbooking"
 publish = true
 
@@ -20,5 +21,6 @@ sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "migrate", "
 uuid.workspace = true
 
 [dev-dependencies]
-booking-conformance.workspace = true
+# Path-only on purpose: stripped when packaging so unpublished test helpers are not required.
+booking-conformance = { path = "../booking-conformance" }
 tokio.workspace = true

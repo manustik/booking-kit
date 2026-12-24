@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
 description = "In-memory reference store for booking-core (tests, docs, examples)"
 publish = true
 
@@ -17,4 +18,5 @@ booking-core.workspace = true
 tokio = { workspace = true }
 
 [dev-dependencies]
-booking-conformance.workspace = true
+# Path-only on purpose: stripped when packaging so unpublished test helpers are not required.
+booking-conformance = { path = "../booking-conformance" }
