@@ -5,7 +5,7 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.4.0 implemented: `booking-core`, the three stores (memory,
+> Status: **early development** — v0.4.1 implemented: `booking-core`, the three stores (memory,
 > SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd` HTTP server
 > (`booking-http`) with rescheduling, soft-delete, Prometheus metrics and maintenance sweep. Next:
 > extension hooks, vertical examples and publishing (see

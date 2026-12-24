@@ -9,6 +9,30 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-24
+
+Packaging and release automation patch.
+
+### Added
+
+- `.github/workflows/publish.yml`: manual `Publish to crates.io` workflow (`workflow_dispatch`
+  with a `tag` input). It checks out the tag, verifies the tag matches the workspace version, runs
+  fmt/clippy/tests/docs, then publishes in dependency order
+  (`booking-core` → `booking-store-memory` → `booking-store-sqlite` →
+  `booking-store-postgres` → `booking-http`) using `CARGO_REGISTRY_TOKEN`, waiting for each crate
+  to be visible on crates.io and skipping versions already published so retries are safe.
+
+### Fixed
+
+- Store crates' dev-dependency on the unpublished `booking-conformance` crate is now path-only,
+  so it is stripped when packaging and does not block `cargo publish` verification.
+- Workspace crates now inherit `readme = "README.md"` so the crates.io pages show the project
+  README.
+
+### Changed
+
+- Workspace version bumped to 0.4.1.
+
 ## [0.4.0] - 2026-12-24
 
 Operations milestone: atomic rescheduling, resource soft-delete, Prometheus metrics, structured
@@ -150,7 +174,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/manustik/booking-kit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/manustik/booking-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/manustik/booking-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/manustik/booking-kit/compare/v0.1.0...v0.2.0

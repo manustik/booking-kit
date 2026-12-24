@@ -5,6 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+readme.workspace = true
 description = "SQLite store for booking-core (single-node deployments, WAL, serialized writers)"
 publish = true
 
@@ -19,6 +20,7 @@ serde_json.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 
 [dev-dependencies]
-booking-conformance.workspace = true
+# Path-only on purpose: stripped when packaging so unpublished test helpers are not required.
+booking-conformance = { path = "../booking-conformance" }
 tempfile.workspace = true
 tokio.workspace = true

@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "booking-conformance"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "booking-core",
  "jiff",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "booking-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "jiff",
@@ -224,7 +224,7 @@ dependencies = [
 
 [[package]]
 name = "booking-http"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "booking-store-memory"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "booking-conformance",
@@ -259,7 +259,7 @@ dependencies = [
 
 [[package]]
 name = "booking-store-postgres"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "booking-conformance",
@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "booking-store-sqlite"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "async-trait",
  "booking-conformance",

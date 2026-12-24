@@ -10,18 +10,19 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/manustik/booking-kit"
+readme = "README.md"
 description = "Headless, storage-agnostic booking kernel: availability, holds and reservations"
 
 [workspace.dependencies]
-booking-core = { path = "crates/booking-core", version = "0.4.0" }
-booking-conformance = { path = "crates/booking-conformance", version = "0.4.0" }
-booking-store-sqlite = { path = "crates/booking-store-sqlite", version = "0.4.0" }
-booking-store-postgres = { path = "crates/booking-store-postgres", version = "0.4.0" }
+booking-core = { path = "crates/booking-core", version = "0.4.1" }
+booking-conformance = { path = "crates/booking-conformance", version = "0.4.1" }
+booking-store-sqlite = { path = "crates/booking-store-sqlite", version = "0.4.1" }
+booking-store-postgres = { path = "crates/booking-store-postgres", version = "0.4.1" }
 async-trait = "0.1.92"
 axum = "0.8.9"
 clap = { version = "4.6", features = ["derive", "env"] }
