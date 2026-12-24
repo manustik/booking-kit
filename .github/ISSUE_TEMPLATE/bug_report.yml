@@ -1,0 +1,76 @@
+name: Bug report
+description: Report a defect in booking-core, a store or bookingd.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. **Do not report security vulnerabilities here** — use the Security tab (see `SECURITY.md`).
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: "0.1.0 (or commit SHA)"
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - booking-core
+        - booking-store-memory
+        - booking-store-sqlite
+        - booking-store-postgres
+        - booking-http / bookingd
+        - docs / examples / CI
+    validations:
+      required: true
+  - type: dropdown
+    id: store
+    attributes:
+      label: Store backend
+      options:
+        - Memory
+        - SQLite
+        - PostgreSQL
+        - Not applicable
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "OS, Rust version (cargo --version), database version if relevant"
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include the error variant/code and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Inputs (requests, schedule and time zone, concurrent sequence) or a link to a failing test.
+      render: rust
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behaviour
+      description: Quote the relevant invariant or documentation if you can.
+    validations:
+      required: true
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and the design docs before opening this.
+          required: true
+        - label: I removed secrets, tokens and real customer data from this report.
+          required: true
+        - label: This is not a security vulnerability (those go through the Security tab).
+          required: true

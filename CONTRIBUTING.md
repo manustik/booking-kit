@@ -1,0 +1,137 @@
+# Contributing to booking-kit
+
+Thanks for taking the time to contribute. This project is a small, correctness-first Rust kernel,
+so the bar for changes is high but the rules are short and mechanical.
+
+By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). To report a
+security issue, follow [SECURITY.md](SECURITY.md) — **never open a public issue for it**.
+
+## Ground rules (non-negotiable)
+
+1. **No `unsafe`.** `#![forbid(unsafe_code)]` is enforced across the workspace.
+2. **No silent fixing.** Invalid input returns an error; never clamp, guess or auto-correct a
+   request (TTLs, durations, capacities, units, timestamps).
+3. **Business rules live in `booking-core`.** Stores implement transactional primitives only:
+   no validation, no pricing, no policy decisions.
+4. **Tenant isolation.** Every store method and query is scoped by `tenant_id`. Cross-tenant ids
+   must behave exactly like unknown ids (`NotFound`).
+5. **Time rules are fixed.** Intervals are half-open instants `[start, end)`; rules are authored in
+   civil time in an IANA zone; stored allocations are UTC instants; never introduce floating local
+   times. DST behaviour is documented in `docs/02-domain-model.md` and covered by tests.
+6. **Vertical-neutral core.** Pricing, taxes, payments, deposits, notifications, OTAs, room/table
+   assignment and UI are explicitly out of scope (`docs/01-scope.md`). Propose vertical features as
+   issues first; they need a "generic for at least two verticals" argument to be considered.
+7. **Every behaviour change has tests.** Store implementations must pass
+   `booking-conformance`; new invariants need conformance coverage. Bug fixes need a regression
+   test.
+8. **Green checks.** `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D
+   warnings`, `cargo test --workspace` and `cargo doc --no-deps --workspace` (with
+   `RUSTDOCFLAGS="-D warnings"`) must pass locally before you open a PR.
+9. **Docs and changelog travel with the code.** Public API changes update rustdoc, the relevant
+   `docs/*.md` file and `CHANGELOG.md` under `Unreleased`.
+10. **Semver.** No breaking change to a published crate without a major bump after 1.0 (a minor
+    bump + changelog entry before 1.0). Prefer additive changes and `#[non_exhaustive]`.
+11. **Dependencies are a liability.** Prefer the standard library and the existing dependency set.
+    A new dependency needs a justification in the PR (what it does, why it is safe, maintenance
+    status, license compatible with Apache-2.0).
+12. **No secrets, no real customer data.** Never commit keys, tokens, `.env` files, production
+    dumps or personal data. Tests use synthetic fixtures.
+13. **License and sign-off.** Contributions are accepted under Apache-2.0 (inbound = outbound) and
+    must be signed off under the [Developer Certificate of Origin](https://developercertificate.org/):
+    `git commit -s` adds the required `Signed-off-by:` trailer.
+
+## Development setup
+
+- Rust **1.89+** (edition 2024). Use a stable toolchain with the `rustfmt` and `clippy`
+  components (`rustup component add rustfmt clippy`).
+- Works on Linux, macOS and Windows (the MSRV and test suite run on all three in CI).
+- No database, Docker or network access is needed for the default workspace.
+
+```sh
+git clone https://github.com/manustik/booking-kit.git
+cd booking-kit
+cargo test --workspace
+```
+
+Useful commands:
+
+```sh
+cargo fmt --all
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo test -p booking-store-memory --test conformance
+cargo doc --no-deps --workspace --open
+```
+
+## Workflow
+
+1. Open an issue for anything larger than a bug fix (new store, new public type, API change,
+   anything that touches invariants).
+2. Create a topic branch from `main`: `feat/<short-name>`, `fix/<short-name>`, `docs/<short-name>`,
+   `test/<short-name>`, `refactor/<short-name>`.
+3. Make focused commits with [Conventional Commits](https://www.conventionalcommits.org/) messages
+   (`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `ci:`, `chore:`) and `git commit -s`.
+4. Keep the diff focused; update tests, docs and `CHANGELOG.md` in the same PR.
+5. Open a Pull Request using the template and fill the checklist.
+
+`main` is protected: direct pushes are rejected. PRs need the `ci` check green, a linear history
+(squash or rebase, no merge commits) and resolved review threads.
+
+## Repository layout
+
+| Path | What goes there |
+|---|---|
+| `crates/booking-core` | Domain types, validation, availability engine, service layer, `Store` port. No I/O. |
+| `crates/booking-store-*` | Store implementations (SQLite, PostgreSQL to come). |
+| `crates/booking-conformance` | Shared test suite that every store must pass (not published). |
+| `crates/booking-http` (planned) | Reference HTTP server `bookingd`, OpenAPI, API-key auth, idempotency. |
+| `docs/` | Design docs. Proposals that change architecture start here or in an issue. |
+
+## Adding or changing a store
+
+1. Implement `booking_core::Store` and `booking_core::StoreTx`. Read the trait docs in
+   `crates/booking-core/src/store.rs`: tenant scoping, locking (`lock_resource`, `get_hold`,
+   `get_booking`), lazy expiry, unit materialization, conflict reporting and rollback-on-drop are
+   part of the contract.
+2. Keep every invariant out of the store: the service layer validates, the store persists and
+   enforces constraints.
+3. Add a test that calls `booking_conformance::run_all` against your store on a multi-threaded
+   Tokio runtime. A store is not accepted until the full conformance suite passes.
+4. Document the deployment model (transactions, locking, schema/migrations, supported versions)
+   and update `docs/04-postgres-schema.md` (or the equivalent) if the schema is affected.
+
+## Changing the public API
+
+- Avoid breaking changes. Add methods/types or new optional fields instead.
+- Mark public enums/structs that may grow `#[non_exhaustive]`.
+- Re-export every new public item from the crate root so documentation and imports stay uniform.
+- Run `cargo doc --no-deps --workspace` with `RUSTDOCFLAGS="-D warnings"` and add doc examples where
+  they clarify behaviour.
+- Update `docs/03-public-api.md` and `CHANGELOG.md`.
+
+## Adding a vertical-specific feature
+
+Most product-friendly features are **not** for this kernel. Before writing code, answer in an
+issue:
+
+- Is this needed by at least two different verticals (e.g. hotels **and** salons)?
+- Can it be expressed with the existing vocabulary (resources, allocations, holds, bookings,
+  schedules, metadata)?
+- Can a product adapter implement it instead (pricing, taxes, deposits, notifications, assignment)?
+
+If the answers do not clearly justify a core change, the right place is an adapter in the product
+or a separate companion project.
+
+## Release process (maintainers)
+
+1. Move `Unreleased` items in `CHANGELOG.md` to the new version; update the compare links.
+2. Bump `version` in the workspace `Cargo.toml`.
+3. Ensure `main` is green and open a PR for the release commit (`chore(release): vX.Y.Z`).
+4. Tag `vX.Y.Z` on the merge commit and publish in dependency order: `booking-core` →
+   `booking-store-*` → `booking-http`. Registry tokens live in GitHub Actions secrets, never in the
+   repository.
+
+## Questions
+
+Open a GitHub issue with the `question` label or start a draft PR for feedback. Small, well-tested
+PRs are reviewed much faster than large speculative ones.

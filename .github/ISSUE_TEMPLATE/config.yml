@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/manustik/booking-kit/security/advisories/new
+    about: Report security issues privately. Never open a public issue for a vulnerability.
+  - name: Contributing guide
+    url: https://github.com/manustik/booking-kit/blob/main/CONTRIBUTING.md
+    about: Read the ground rules, workflow and testing requirements before contributing.
+  - name: Design docs
+    url: https://github.com/manustik/booking-kit/tree/main/docs
+    about: Scope and non-goals, domain model, public API, PostgreSQL schema and roadmap.

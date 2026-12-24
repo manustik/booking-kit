@@ -1,0 +1,20 @@
+[package]
+name = "booking-store-memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "In-memory reference store for booking-core (tests, docs, examples)"
+publish = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+booking-core.workspace = true
+tokio = { workspace = true }
+
+[dev-dependencies]
+booking-conformance.workspace = true

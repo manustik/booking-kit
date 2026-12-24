@@ -1,0 +1,9 @@
+# Default owner for everything in this repository.
+* @manustik
+
+# Governance, CI and release surface.
+/.github/ @manustik
+/docs/ @manustik
+/Cargo.toml @manustik
+/CONTRIBUTING.md @manustik
+/SECURITY.md @manustik
