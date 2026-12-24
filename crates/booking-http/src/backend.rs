@@ -1,0 +1,606 @@
+//! Storage backend for the reference server: delegates domain operations to a `booking-core`
+//! store and owns the HTTP-layer tables (`api_keys`, `idempotency_keys`).
+
+use async_trait::async_trait;
+use booking_core::{Store, StoreError, StoreTx, TenantId, Timestamp};
+use sha2::{Digest, Sha256};
+use sqlx::Row;
+use uuid::Uuid;
+
+#[cfg(feature = "store-postgres")]
+use sqlx::types::chrono::{DateTime, Utc};
+
+const IDEMPOTENCY_TTL_MS: i64 = 24 * 60 * 60 * 1000;
+const IDEMPOTENCY_STALE_MS: i64 = 60 * 1000;
+
+/// A freshly created API key. The plaintext `key` is shown once and never stored.
+#[derive(Debug, Clone)]
+pub struct CreatedApiKey {
+    pub id: Uuid,
+    pub tenant_id: TenantId,
+    pub key: String,
+}
+
+/// Decision returned when starting an idempotent operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum IdempotencyBegin {
+    /// No live record for the key; the caller owns execution and must complete or abort it.
+    Proceed,
+    /// Same key + same request hash, already completed: replay this response.
+    Replay { status: u16, body: String },
+    /// Same key, different request body.
+    Conflict,
+    /// Same key, first request still running.
+    InProgress,
+}
+
+fn db_backend(err: sqlx::Error) -> StoreError {
+    StoreError::Backend(err.to_string())
+}
+
+/// SHA-256 of an API key or idempotency request body.
+pub fn hash_bytes(bytes: &[u8]) -> Vec<u8> {
+    Sha256::digest(bytes).to_vec()
+}
+
+/// Generates a new 256-bit bearer token (`bk_` + 64 hex characters).
+fn generate_token() -> String {
+    format!("bk_{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+}
+
+#[cfg(feature = "store-postgres")]
+fn pg_ts(ts: Timestamp) -> Result<DateTime<Utc>, StoreError> {
+    DateTime::from_timestamp_millis(ts.as_millisecond())
+        .ok_or_else(|| StoreError::Backend("timestamp is outside the supported range".into()))
+}
+
+#[cfg(feature = "store-sqlite")]
+const SQLITE_SERVER_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS api_keys (
+    id              TEXT PRIMARY KEY NOT NULL,
+    tenant_id       TEXT NOT NULL,
+    key_hash        BLOB NOT NULL UNIQUE,
+    label           TEXT,
+    created_at_us   INTEGER NOT NULL,
+    last_used_at_us INTEGER,
+    revoked_at_us   INTEGER
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    tenant_id       TEXT NOT NULL,
+    scope           TEXT NOT NULL,
+    key             TEXT NOT NULL,
+    state           TEXT NOT NULL CHECK (state IN ('in_progress', 'completed')),
+    request_hash    BLOB NOT NULL,
+    response_status INTEGER,
+    response_body   TEXT,
+    created_at_us   INTEGER NOT NULL,
+    expires_at_us   INTEGER NOT NULL,
+    PRIMARY KEY (tenant_id, scope, key)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idempotency_keys_expires_idx ON idempotency_keys (expires_at_us);
+"#;
+
+#[cfg(feature = "store-postgres")]
+const POSTGRES_SERVER_SCHEMA: &str = r#"
+CREATE TABLE IF NOT EXISTS api_keys (
+    id            uuid PRIMARY KEY,
+    tenant_id     uuid NOT NULL,
+    key_hash      bytea NOT NULL UNIQUE,
+    label         text,
+    created_at    timestamptz NOT NULL,
+    last_used_at  timestamptz,
+    revoked_at    timestamptz
+);
+
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    tenant_id       uuid NOT NULL,
+    scope           text NOT NULL,
+    key             text NOT NULL,
+    state           text NOT NULL CHECK (state IN ('in_progress', 'completed')),
+    request_hash    bytea NOT NULL,
+    response_status integer,
+    response_body   text,
+    created_at      timestamptz NOT NULL,
+    expires_at      timestamptz NOT NULL,
+    PRIMARY KEY (tenant_id, scope, key)
+);
+
+CREATE INDEX IF NOT EXISTS idempotency_keys_expires_idx ON idempotency_keys (expires_at);
+"#;
+
+/// Store used by `bookingd`. Selected at compile time with the `store-sqlite` and/or
+/// `store-postgres` features; the URL scheme decides which one is opened at runtime.
+#[derive(Clone)]
+pub enum Backend {
+    #[cfg(feature = "store-sqlite")]
+    Sqlite(booking_store_sqlite::SqliteStore),
+    #[cfg(feature = "store-postgres")]
+    Postgres(booking_store_postgres::PostgresStore),
+}
+
+impl std::fmt::Debug for Backend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(_) => f.write_str("Backend::Sqlite"),
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(_) => f.write_str("Backend::Postgres"),
+        }
+    }
+}
+
+impl Backend {
+    /// Opens the database named by `database` (`postgres://...` / `postgresql://...` for
+    /// PostgreSQL; anything else is treated as a SQLite file path, optionally `sqlite://path`),
+    /// runs core migrations and creates the server tables.
+    pub async fn connect(database: &str) -> Result<Self, StoreError> {
+        if database.starts_with("postgres://") || database.starts_with("postgresql://") {
+            #[cfg(feature = "store-postgres")]
+            {
+                let store = booking_store_postgres::PostgresStore::connect(database).await?;
+                let backend = Self::Postgres(store);
+                backend.run_server_migrations().await?;
+                Ok(backend)
+            }
+            #[cfg(not(feature = "store-postgres"))]
+            {
+                let _ = database;
+                Err(StoreError::Backend(
+                    "PostgreSQL support is not compiled in; build with --features store-postgres"
+                        .into(),
+                ))
+            }
+        } else {
+            #[cfg(feature = "store-sqlite")]
+            {
+                let path = database.strip_prefix("sqlite://").unwrap_or(database);
+                let store = booking_store_sqlite::SqliteStore::connect(path).await?;
+                let backend = Self::Sqlite(store);
+                backend.run_server_migrations().await?;
+                Ok(backend)
+            }
+            #[cfg(not(feature = "store-sqlite"))]
+            {
+                let _ = database;
+                Err(StoreError::Backend(
+                    "SQLite support is not compiled in; build with --features store-sqlite".into(),
+                ))
+            }
+        }
+    }
+
+    async fn run_server_migrations(&self) -> Result<(), StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                sqlx::raw_sql(SQLITE_SERVER_SCHEMA)
+                    .execute(store.pool())
+                    .await
+                    .map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                sqlx::raw_sql(POSTGRES_SERVER_SCHEMA)
+                    .execute(store.pool())
+                    .await
+                    .map_err(db_backend)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks that the database answers a trivial query.
+    pub async fn ping(&self) -> Result<(), StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                sqlx::query("SELECT 1")
+                    .execute(store.pool())
+                    .await
+                    .map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                sqlx::query("SELECT 1")
+                    .execute(store.pool())
+                    .await
+                    .map_err(db_backend)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates a new API key bound to `tenant`. Only the SHA-256 hash is persisted.
+    pub async fn create_api_key(
+        &self,
+        tenant: TenantId,
+        label: Option<&str>,
+        now: Timestamp,
+    ) -> Result<CreatedApiKey, StoreError> {
+        let id = Uuid::new_v4();
+        let token = generate_token();
+        let hash = hash_bytes(token.as_bytes());
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                sqlx::query(
+                    "INSERT INTO api_keys (id, tenant_id, key_hash, label, created_at_us) VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(id.to_string())
+                .bind(tenant.to_string())
+                .bind(hash)
+                .bind(label)
+                .bind(now.as_microsecond())
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                sqlx::query(
+                    "INSERT INTO api_keys (id, tenant_id, key_hash, label, created_at) VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(id)
+                .bind(tenant.as_uuid())
+                .bind(hash)
+                .bind(label)
+                .bind(pg_ts(now)?)
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+        }
+        Ok(CreatedApiKey {
+            id,
+            tenant_id: tenant,
+            key: token,
+        })
+    }
+
+    /// Resolves a bearer token to its tenant, or `None` if unknown or revoked.
+    pub async fn lookup_api_key(&self, token: &str) -> Result<Option<TenantId>, StoreError> {
+        let hash = hash_bytes(token.as_bytes());
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let tenant: Option<String> = sqlx::query_scalar(
+                    "SELECT tenant_id FROM api_keys WHERE key_hash = ? AND revoked_at_us IS NULL",
+                )
+                .bind(hash)
+                .fetch_optional(store.pool())
+                .await
+                .map_err(db_backend)?;
+                tenant
+                    .map(|raw| {
+                        raw.parse::<TenantId>().map_err(|err| {
+                            StoreError::Backend(format!("invalid tenant_id in api_keys: {err}"))
+                        })
+                    })
+                    .transpose()
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let tenant: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT tenant_id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
+                )
+                .bind(hash)
+                .fetch_optional(store.pool())
+                .await
+                .map_err(db_backend)?;
+                Ok(tenant.map(TenantId::from_uuid))
+            }
+        }
+    }
+
+    /// Starts (or looks up) an idempotent operation. See [`IdempotencyBegin`].
+    pub async fn begin_idempotency(
+        &self,
+        tenant: TenantId,
+        scope: &str,
+        key: &str,
+        request_hash: &[u8],
+        now: Timestamp,
+    ) -> Result<IdempotencyBegin, StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let pool = store.pool();
+                let now_us = now.as_microsecond();
+                let expires_us = now_us + IDEMPOTENCY_TTL_MS * 1000;
+                let tenant_s = tenant.to_string();
+                sqlx::query(
+                    "DELETE FROM idempotency_keys WHERE tenant_id = ? AND scope = ? AND key = ? AND expires_at_us <= ?",
+                )
+                .bind(&tenant_s)
+                .bind(scope)
+                .bind(key)
+                .bind(now_us)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?;
+                let inserted = sqlx::query(
+                    "INSERT INTO idempotency_keys (tenant_id, scope, key, state, request_hash, created_at_us, expires_at_us) \
+                     VALUES (?, ?, ?, 'in_progress', ?, ?, ?) \
+                     ON CONFLICT(tenant_id, scope, key) DO NOTHING",
+                )
+                .bind(&tenant_s)
+                .bind(scope)
+                .bind(key)
+                .bind(request_hash)
+                .bind(now_us)
+                .bind(expires_us)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?
+                .rows_affected()
+                    == 1;
+                if inserted {
+                    return Ok(IdempotencyBegin::Proceed);
+                }
+                let row = sqlx::query(
+                    "SELECT state, request_hash, response_status, response_body, created_at_us \
+                     FROM idempotency_keys WHERE tenant_id = ? AND scope = ? AND key = ?",
+                )
+                .bind(&tenant_s)
+                .bind(scope)
+                .bind(key)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_backend)?;
+                let Some(row) = row else {
+                    return Ok(IdempotencyBegin::InProgress);
+                };
+                let state: String = row.try_get("state").map_err(db_backend)?;
+                let stored_hash: Vec<u8> = row.try_get("request_hash").map_err(db_backend)?;
+                if state == "completed" {
+                    if stored_hash != request_hash {
+                        return Ok(IdempotencyBegin::Conflict);
+                    }
+                    let status: Option<i32> = row.try_get("response_status").map_err(db_backend)?;
+                    let body: Option<String> = row.try_get("response_body").map_err(db_backend)?;
+                    return match (status, body) {
+                        (Some(status), Some(body)) => Ok(IdempotencyBegin::Replay {
+                            status: status as u16,
+                            body,
+                        }),
+                        _ => Err(StoreError::Backend(
+                            "completed idempotency row is missing its response".into(),
+                        )),
+                    };
+                }
+                let created_at_us: i64 = row.try_get("created_at_us").map_err(db_backend)?;
+                let stale_before = now_us - IDEMPOTENCY_STALE_MS * 1000;
+                if created_at_us > stale_before {
+                    return Ok(IdempotencyBegin::InProgress);
+                }
+                let reclaimed = sqlx::query(
+                    "UPDATE idempotency_keys SET request_hash = ?, created_at_us = ?, expires_at_us = ? \
+                     WHERE tenant_id = ? AND scope = ? AND key = ? AND state = 'in_progress' AND created_at_us <= ?",
+                )
+                .bind(request_hash)
+                .bind(now_us)
+                .bind(expires_us)
+                .bind(&tenant_s)
+                .bind(scope)
+                .bind(key)
+                .bind(stale_before)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?
+                .rows_affected()
+                    == 1;
+                Ok(if reclaimed {
+                    IdempotencyBegin::Proceed
+                } else {
+                    IdempotencyBegin::InProgress
+                })
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let pool = store.pool();
+                let now_pg = pg_ts(now)?;
+                let shifted = |delta_ms: i64| -> Result<DateTime<Utc>, StoreError> {
+                    let millis = now
+                        .as_millisecond()
+                        .checked_add(delta_ms)
+                        .ok_or_else(|| StoreError::Backend("timestamp overflow".into()))?;
+                    let ts = Timestamp::from_millisecond(millis)
+                        .map_err(|err| StoreError::Backend(err.to_string()))?;
+                    pg_ts(ts)
+                };
+                let expires_pg = shifted(IDEMPOTENCY_TTL_MS)?;
+                let stale_before = shifted(-IDEMPOTENCY_STALE_MS)?;
+                let tenant_uuid = tenant.as_uuid();
+                sqlx::query(
+                    "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND expires_at <= $4",
+                )
+                .bind(tenant_uuid)
+                .bind(scope)
+                .bind(key)
+                .bind(now_pg)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?;
+                let inserted = sqlx::query(
+                    "INSERT INTO idempotency_keys (tenant_id, scope, key, state, request_hash, created_at, expires_at) \
+                     VALUES ($1, $2, $3, 'in_progress', $4, $5, $6) \
+                     ON CONFLICT (tenant_id, scope, key) DO NOTHING",
+                )
+                .bind(tenant_uuid)
+                .bind(scope)
+                .bind(key)
+                .bind(request_hash)
+                .bind(now_pg)
+                .bind(expires_pg)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?
+                .rows_affected()
+                    == 1;
+                if inserted {
+                    return Ok(IdempotencyBegin::Proceed);
+                }
+                let row = sqlx::query(
+                    "SELECT state, request_hash, response_status, response_body, created_at \
+                     FROM idempotency_keys WHERE tenant_id = $1 AND scope = $2 AND key = $3",
+                )
+                .bind(tenant_uuid)
+                .bind(scope)
+                .bind(key)
+                .fetch_optional(pool)
+                .await
+                .map_err(db_backend)?;
+                let Some(row) = row else {
+                    return Ok(IdempotencyBegin::InProgress);
+                };
+                let state: String = row.try_get("state").map_err(db_backend)?;
+                let stored_hash: Vec<u8> = row.try_get("request_hash").map_err(db_backend)?;
+                if state == "completed" {
+                    if stored_hash != request_hash {
+                        return Ok(IdempotencyBegin::Conflict);
+                    }
+                    let status: Option<i32> = row.try_get("response_status").map_err(db_backend)?;
+                    let body: Option<String> = row.try_get("response_body").map_err(db_backend)?;
+                    return match (status, body) {
+                        (Some(status), Some(body)) => Ok(IdempotencyBegin::Replay {
+                            status: status as u16,
+                            body,
+                        }),
+                        _ => Err(StoreError::Backend(
+                            "completed idempotency row is missing its response".into(),
+                        )),
+                    };
+                }
+                let created_at: DateTime<Utc> = row.try_get("created_at").map_err(db_backend)?;
+                if created_at > stale_before {
+                    return Ok(IdempotencyBegin::InProgress);
+                }
+                let reclaimed = sqlx::query(
+                    "UPDATE idempotency_keys SET request_hash = $1, created_at = $2, expires_at = $3 \
+                     WHERE tenant_id = $4 AND scope = $5 AND key = $6 AND state = 'in_progress' AND created_at <= $7",
+                )
+                .bind(request_hash)
+                .bind(now_pg)
+                .bind(expires_pg)
+                .bind(tenant_uuid)
+                .bind(scope)
+                .bind(key)
+                .bind(stale_before)
+                .execute(pool)
+                .await
+                .map_err(db_backend)?
+                .rows_affected()
+                    == 1;
+                Ok(if reclaimed {
+                    IdempotencyBegin::Proceed
+                } else {
+                    IdempotencyBegin::InProgress
+                })
+            }
+        }
+    }
+
+    /// Stores the successful response for an idempotency key.
+    pub async fn complete_idempotency(
+        &self,
+        tenant: TenantId,
+        scope: &str,
+        key: &str,
+        response_status: u16,
+        response_body: &str,
+    ) -> Result<(), StoreError> {
+        let status = i32::from(response_status);
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                sqlx::query(
+                    "UPDATE idempotency_keys SET state = 'completed', response_status = ?, response_body = ? \
+                     WHERE tenant_id = ? AND scope = ? AND key = ?",
+                )
+                .bind(status)
+                .bind(response_body)
+                .bind(tenant.to_string())
+                .bind(scope)
+                .bind(key)
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                sqlx::query(
+                    "UPDATE idempotency_keys SET state = 'completed', response_status = $1, response_body = $2 \
+                     WHERE tenant_id = $3 AND scope = $4 AND key = $5",
+                )
+                .bind(status)
+                .bind(response_body)
+                .bind(tenant.as_uuid())
+                .bind(scope)
+                .bind(key)
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Releases an in-progress idempotency key after a failed attempt.
+    pub async fn abort_idempotency(
+        &self,
+        tenant: TenantId,
+        scope: &str,
+        key: &str,
+    ) -> Result<(), StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                sqlx::query(
+                    "DELETE FROM idempotency_keys WHERE tenant_id = ? AND scope = ? AND key = ? AND state = 'in_progress'",
+                )
+                .bind(tenant.to_string())
+                .bind(scope)
+                .bind(key)
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                sqlx::query(
+                    "DELETE FROM idempotency_keys WHERE tenant_id = $1 AND scope = $2 AND key = $3 AND state = 'in_progress'",
+                )
+                .bind(tenant.as_uuid())
+                .bind(scope)
+                .bind(key)
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Store for Backend {
+    async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => store.begin().await,
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => store.begin().await,
+        }
+    }
+
+    async fn snapshot(&self) -> Result<Box<dyn StoreTx>, StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => store.snapshot().await,
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => store.snapshot().await,
+        }
+    }
+}

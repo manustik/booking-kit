@@ -47,8 +47,9 @@ In scope (once the corresponding crate exists):
   state machine, capacity checks, tenant isolation, outbox events.
 - Stores: atomicity, concurrency guarantees (no overbooking), tenant scoping, persistence of
   invariants, SQL/query safety, migration safety.
-- `bookingd` (planned): API-key authentication, tenant mapping, idempotency handling, body/size
-  limits, error responses that leak no cross-tenant information.
+- `booking-http` / `bookingd`: API-key generation and hashing, tenant mapping, idempotency
+  handling (replay/conflict/in-progress/stale reclaim), body-size limits, error responses that leak
+  no cross-tenant information, admin/CLI commands (`api-key create`).
 - The crate ecosystem and CI workflows of this repository.
 
 Out of scope:

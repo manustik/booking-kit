@@ -9,6 +9,50 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-24
+
+The reference HTTP server `bookingd` (`booking-http`), with OpenAPI contract, API-key
+authentication, idempotent mutations, Docker image and Compose stack.
+
+### Added
+
+- `booking-http` crate: reusable axum router (`build_router`) and `bookingd` binary with `serve`
+  and `api-key create` subcommands (`clap`, `DATABASE_URL` / `BIND_ADDR` env vars).
+- Bearer API-key authentication: 256-bit random `bk_…` tokens, only SHA-256 hashes stored;
+  `AuthTenant` extractor maps each key to exactly one tenant; revoked/unknown keys fail with
+  `401 unauthorized` problem+json.
+- RFC 9457 `application/problem+json` errors mapping every domain/store error to stable `code`s
+  and HTTP statuses; validation errors include a field list.
+- `Idempotency-Key` support on `POST /v1/holds`, hold confirm, direct bookings and cancel
+  (24 h TTL, replay with `Idempotency-Replayed: true`, `409 idempotency_conflict`,
+  `409 idempotency_in_progress`, 60 s stale reclaim, failed operations release the key).
+- Full v1 API: resources CRUD/list, schedule get/put, availability slots/check, holds
+  create/get/release/confirm, bookings create/get/list/complete/no-show/cancel, events feed;
+  `/healthz` and `/readyz`; 64 KiB body limit; cursor pagination and filters on bookings.
+- OpenAPI 3.1 document generated with utoipa from the handlers, committed as `openapi.json`;
+  drift test plus `UPDATE_OPENAPI=1` regeneration workflow.
+- Dockerfile (multi-stage, `rust:1.100.1-bookworm` → `debian:bookworm-slim`, non-root user, TLS
+  roots, SQLite + PostgreSQL backends) and `docker-compose.yml` (PostgreSQL 17 + bookingd).
+- CI: `postgres` job also runs `booking-http --features store-postgres`; new `docker` job builds
+  the image, runs it against PostgreSQL and smoke-tests the API over real HTTP.
+- Tests: 9 HTTP integration tests over SQLite, 2 CLI tests (including hashed-at-rest check), and a
+  PostgreSQL backend HTTP/idempotency flow.
+
+### Fixed
+
+- `booking-core`: `ResourceKind` deserialization now validates the slug (custom `Deserialize`
+  using `ResourceKind::new`); HTTP `POST /v1/resources` still reports invalid kinds as `422`
+  validation errors with field `kind`.
+- `booking-core`: `ResourcePolicy` JSON fields are optional and fall back to their defaults
+  (`capacity = 1`, zero buffers), so partial `policy` objects in `PATCH` requests work; explicit
+  values are still validated.
+
+### Changed
+
+- `booking-core`: added `BookingService::now()` accessor (used by the HTTP layer for idempotency).
+- Workspace version bumped to 0.3.0.
+- Roadmap: v0.3.0 marked implemented; vertical example binaries deferred to v0.3.x/v0.4.
+
 ## [0.2.0] - 2026-12-24
 
 Durable stores: SQLite and PostgreSQL, both passing the full shared conformance suite.
@@ -67,6 +111,7 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/manustik/booking-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/manustik/booking-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/manustik/booking-kit/releases/tag/v0.1.0

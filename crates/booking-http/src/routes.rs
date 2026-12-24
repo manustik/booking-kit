@@ -1,0 +1,1019 @@
+//! Axum handlers, authentication extractor, idempotency and OpenAPI document.
+
+use crate::AppState;
+use crate::backend::IdempotencyBegin;
+use crate::dto::{
+    AvailabilityCheckRequest, AvailabilityCheckResponse, CancelBookingRequest, ConfirmHoldRequest,
+    CreateBookingRequest, CreateHoldRequest, CreateResourceRequest, EventsResponse, PageResponse,
+    ResourceListResponse, ScheduleRequest, SlotQueryRequest, SlotsResponse, UpdateResourceRequest,
+};
+use crate::error::{ApiError, ProblemDetails};
+use axum::Json;
+use axum::body::Bytes;
+use axum::extract::rejection::QueryRejection;
+use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
+use axum::response::Response;
+use booking_core::{
+    AvailabilityQuery, Booking, BookingFilter, BookingId, BookingStatus, CancelBooking,
+    ConfirmHold, CreateBooking, CreateHold, CreateResource, EventSeq, Hold, HoldId, Resource,
+    ResourceFilter, ResourceId, ResourceKind, Schedule, SetSchedule, SlotQuery, TenantId,
+    TimeRange, Timestamp, UpdateResource,
+};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::future::Future;
+use std::num::NonZeroU32;
+use std::str::FromStr;
+use std::time::Duration;
+
+const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
+
+// ---------------------------------------------------------------------------------------------
+// Authentication
+// ---------------------------------------------------------------------------------------------
+
+/// Extractor that resolves `Authorization: Bearer <api-key>` to its tenant.
+pub struct AuthTenant(pub TenantId);
+
+impl FromRequestParts<AppState> for AuthTenant {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let Some(header_value) = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+        else {
+            return Err(ApiError::unauthorized(
+                "missing Authorization: Bearer <api-key> header",
+            ));
+        };
+        let Some(token) = header_value.strip_prefix("Bearer ") else {
+            return Err(ApiError::unauthorized(
+                "Authorization header must use the Bearer scheme",
+            ));
+        };
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(ApiError::unauthorized("empty bearer token"));
+        }
+        match state.service().store().lookup_api_key(token).await {
+            Ok(Some(tenant)) => Ok(AuthTenant(tenant)),
+            Ok(None) => Err(ApiError::unauthorized("invalid API key")),
+            Err(err) => {
+                tracing::error!(error = %err, "API key lookup failed");
+                Err(ApiError::internal("authentication backend unavailable"))
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Small parsing / response helpers
+// ---------------------------------------------------------------------------------------------
+
+fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
+    serde_json::from_slice::<T>(body)
+        .map_err(|err| ApiError::invalid_body(format!("invalid JSON body: {err}")))
+}
+
+/// Parses the body, treating an empty body as `{}` (for endpoints whose fields are all optional).
+fn parse_body_or_default<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
+    if body.iter().all(|byte| byte.is_ascii_whitespace()) {
+        serde_json::from_str("{}")
+            .map_err(|err| ApiError::invalid_body(format!("invalid JSON body: {err}")))
+    } else {
+        parse_body(body)
+    }
+}
+
+fn parse_query<T: DeserializeOwned>(
+    query: Result<Query<T>, QueryRejection>,
+) -> Result<T, ApiError> {
+    query
+        .map(|Query(value)| value)
+        .map_err(|err| ApiError::invalid_query(err.body_text()))
+}
+
+fn parse_id<T: FromStr>(raw: &str, field: &str) -> Result<T, ApiError>
+where
+    T::Err: std::fmt::Display,
+{
+    raw.parse::<T>()
+        .map_err(|err| ApiError::validation(field, format!("invalid id: {err}")))
+}
+
+fn parse_units(raw: Option<u32>, field: &str) -> Result<NonZeroU32, ApiError> {
+    NonZeroU32::new(raw.unwrap_or(1))
+        .ok_or_else(|| ApiError::validation(field, "must be greater than zero"))
+}
+
+fn parse_timestamp(raw: &str, field: &str) -> Result<Timestamp, ApiError> {
+    raw.parse::<Timestamp>()
+        .map_err(|err| ApiError::validation(field, format!("invalid RFC 3339 timestamp: {err}")))
+}
+
+fn parse_booking_status(raw: &str) -> Result<BookingStatus, ApiError> {
+    match raw {
+        "confirmed" => Ok(BookingStatus::Confirmed),
+        "cancelled" => Ok(BookingStatus::Cancelled),
+        "completed" => Ok(BookingStatus::Completed),
+        "no_show" => Ok(BookingStatus::NoShow),
+        other => Err(ApiError::validation(
+            "status",
+            format!("unknown booking status: {other}"),
+        )),
+    }
+}
+
+fn to_json_body<T: Serialize>(value: &T) -> Result<String, ApiError> {
+    serde_json::to_string(value)
+        .map_err(|err| ApiError::internal(format!("response serialization failed: {err}")))
+}
+
+fn json_response(status: StatusCode, body: String, replayed: bool) -> Response {
+    let mut response = Response::new(axum::body::Body::from(body));
+    *response.status_mut() = status;
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    if replayed {
+        response.headers_mut().insert(
+            HeaderName::from_static("idempotency-replayed"),
+            HeaderValue::from_static("true"),
+        );
+    }
+    response
+}
+
+fn idempotency_key(headers: &HeaderMap) -> Result<Option<String>, ApiError> {
+    let Some(value) = headers.get(IDEMPOTENCY_KEY_HEADER) else {
+        return Ok(None);
+    };
+    let raw = value
+        .to_str()
+        .map_err(|_| ApiError::validation("Idempotency-Key", "must be visible ASCII"))?;
+    if raw.is_empty() || raw.len() > 255 || !raw.bytes().all(|byte| (0x21..=0x7e).contains(&byte)) {
+        return Err(ApiError::validation(
+            "Idempotency-Key",
+            "must be 1..=255 printable ASCII characters without spaces",
+        ));
+    }
+    Ok(Some(raw.to_string()))
+}
+
+/// Runs `operation` under an optional `Idempotency-Key`.
+///
+/// Replays the stored response for a completed key with the same request body hash, rejects a
+/// different body hash with `409 idempotency_conflict`, and a concurrent request with
+/// `409 idempotency_in_progress`.
+async fn run_idempotent<T, F, Fut>(
+    state: &AppState,
+    tenant: TenantId,
+    scope: &str,
+    key: Option<&str>,
+    body_bytes: &[u8],
+    success_status: StatusCode,
+    operation: F,
+) -> Result<Response, ApiError>
+where
+    T: Serialize,
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<T, ApiError>>,
+{
+    let Some(key) = key else {
+        let value = operation().await?;
+        let body = to_json_body(&value)?;
+        return Ok(json_response(success_status, body, false));
+    };
+
+    let backend = state.service().store();
+    let now = state.service().now();
+    let request_hash = crate::backend::hash_bytes(body_bytes);
+    match backend
+        .begin_idempotency(tenant, scope, key, &request_hash, now)
+        .await
+        .map_err(|err| ApiError::from(booking_core::Error::Store(err)))?
+    {
+        IdempotencyBegin::Conflict => Err(ApiError::conflict(
+            "idempotency_conflict",
+            "Idempotency conflict",
+            "The Idempotency-Key was already used with a different request body.",
+        )),
+        IdempotencyBegin::InProgress => Err(ApiError::conflict(
+            "idempotency_in_progress",
+            "Idempotency request in progress",
+            "A request with this Idempotency-Key is still in progress; retry shortly.",
+        )),
+        IdempotencyBegin::Replay { status, body } => Ok(json_response(
+            StatusCode::from_u16(status).unwrap_or(success_status),
+            body,
+            true,
+        )),
+        IdempotencyBegin::Proceed => match operation().await {
+            Ok(value) => {
+                let body = to_json_body(&value)?;
+                backend
+                    .complete_idempotency(tenant, scope, key, success_status.as_u16(), &body)
+                    .await
+                    .map_err(|err| ApiError::from(booking_core::Error::Store(err)))?;
+                Ok(json_response(success_status, body, false))
+            }
+            Err(error) => {
+                let _ = backend.abort_idempotency(tenant, scope, key).await;
+                Err(error)
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Health
+// ---------------------------------------------------------------------------------------------
+
+/// Liveness probe: the process is running.
+#[utoipa::path(
+    get,
+    path = "/healthz",
+    tag = "health",
+    responses((status = 200, description = "Process is alive", body = Object))
+)]
+pub(crate) async fn healthz() -> Json<Value> {
+    Json(json!({ "status": "ok" }))
+}
+
+/// Readiness probe: the database answers a trivial query.
+#[utoipa::path(
+    get,
+    path = "/readyz",
+    tag = "health",
+    responses(
+        (status = 200, description = "Ready", body = Object),
+        (status = 503, description = "Database not reachable", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn readyz(State(state): State<AppState>) -> Result<Json<Value>, ApiError> {
+    state.service().store().ping().await.map_err(|err| {
+        tracing::error!(error = %err, "readiness check failed");
+        ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "unavailable",
+            "Not ready",
+            "The database is not reachable.",
+        )
+    })?;
+    Ok(Json(json!({ "status": "ready" })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Resources and schedules
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ListResourcesQuery {
+    kind: Option<String>,
+    active: Option<bool>,
+}
+
+/// Create a resource.
+#[utoipa::path(
+    post,
+    path = "/v1/resources",
+    tag = "resources",
+    request_body = CreateResourceRequest,
+    responses(
+        (status = 201, description = "Resource created", body = Object),
+        (status = 401, description = "Unauthorized", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn create_resource(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    body: Bytes,
+) -> Result<(StatusCode, Json<Resource>), ApiError> {
+    let request: CreateResourceRequest = parse_body(&body)?;
+    let kind = ResourceKind::new(request.kind).map_err(ApiError::from)?;
+    let resource = state
+        .service()
+        .create_resource(CreateResource {
+            tenant_id: tenant,
+            kind,
+            name: request.name,
+            policy: request.policy,
+            metadata: request.metadata,
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(resource)))
+}
+
+/// List resources of the authenticated tenant.
+#[utoipa::path(
+    get,
+    path = "/v1/resources",
+    tag = "resources",
+    params(
+        ("kind" = Option<String>, Query, description = "Filter by resource kind"),
+        ("active" = Option<bool>, Query, description = "Filter by active flag")
+    ),
+    responses(
+        (status = 200, description = "Resources", body = Object),
+        (status = 401, description = "Unauthorized", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn list_resources(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    query: Result<Query<ListResourcesQuery>, QueryRejection>,
+) -> Result<Json<ResourceListResponse>, ApiError> {
+    let query = parse_query(query)?;
+    let kind = query
+        .kind
+        .map(ResourceKind::new)
+        .transpose()
+        .map_err(ApiError::from)?;
+    let items = state
+        .service()
+        .list_resources(ResourceFilter {
+            tenant_id: tenant,
+            kind,
+            active: query.active,
+        })
+        .await?;
+    Ok(Json(ResourceListResponse { items }))
+}
+
+/// Get a resource by id.
+#[utoipa::path(
+    get,
+    path = "/v1/resources/{id}",
+    tag = "resources",
+    params(("id" = String, Path, description = "Resource id")),
+    responses(
+        (status = 200, description = "Resource", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 401, description = "Unauthorized", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn get_resource(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Resource>, ApiError> {
+    let id = parse_id::<ResourceId>(&raw_id, "id")?;
+    Ok(Json(state.service().get_resource(tenant, id).await?))
+}
+
+/// Partially update a resource (name, policy, active, metadata).
+#[utoipa::path(
+    patch,
+    path = "/v1/resources/{id}",
+    tag = "resources",
+    params(("id" = String, Path, description = "Resource id")),
+    request_body = UpdateResourceRequest,
+    responses(
+        (status = 200, description = "Updated resource", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn update_resource(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Resource>, ApiError> {
+    let id = parse_id::<ResourceId>(&raw_id, "id")?;
+    let request: UpdateResourceRequest = parse_body(&body)?;
+    let resource = state
+        .service()
+        .update_resource(UpdateResource {
+            tenant_id: tenant,
+            resource_id: id,
+            name: request.name,
+            policy: request.policy,
+            active: request.active,
+            metadata: request.metadata,
+        })
+        .await?;
+    Ok(Json(resource))
+}
+
+/// Replace the schedule of a resource.
+#[utoipa::path(
+    put,
+    path = "/v1/resources/{id}/schedule",
+    tag = "schedules",
+    params(("id" = String, Path, description = "Resource id")),
+    request_body = ScheduleRequest,
+    responses(
+        (status = 200, description = "Stored schedule", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn put_schedule(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+    body: Bytes,
+) -> Result<Json<Schedule>, ApiError> {
+    let id = parse_id::<ResourceId>(&raw_id, "id")?;
+    let request: ScheduleRequest = parse_body(&body)?;
+    let schedule = Schedule {
+        resource_id: id,
+        timezone: request.timezone,
+        windows: request.windows,
+        exceptions: request.exceptions,
+    };
+    Ok(Json(
+        state
+            .service()
+            .set_schedule(SetSchedule {
+                tenant_id: tenant,
+                schedule,
+            })
+            .await?,
+    ))
+}
+
+/// Get the schedule of a resource.
+#[utoipa::path(
+    get,
+    path = "/v1/resources/{id}/schedule",
+    tag = "schedules",
+    params(("id" = String, Path, description = "Resource id")),
+    responses(
+        (status = 200, description = "Schedule", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn get_schedule(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Schedule>, ApiError> {
+    let id = parse_id::<ResourceId>(&raw_id, "id")?;
+    state
+        .service()
+        .get_schedule(tenant, id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::NOT_FOUND,
+                "not_found",
+                "Not found",
+                "The resource has no schedule.",
+            )
+        })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Availability
+// ---------------------------------------------------------------------------------------------
+
+/// Search fixed-duration slots.
+#[utoipa::path(
+    post,
+    path = "/v1/availability/slots",
+    tag = "availability",
+    request_body = SlotQueryRequest,
+    responses(
+        (status = 200, description = "Candidate slots", body = Object),
+        (status = 404, description = "Unknown resource", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn find_slots(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    body: Bytes,
+) -> Result<Json<SlotsResponse>, ApiError> {
+    let request: SlotQueryRequest = parse_body(&body)?;
+    let units = parse_units(request.units, "units")?;
+    let limit = request
+        .limit
+        .map(|value| {
+            usize::try_from(value)
+                .map_err(|_| ApiError::validation("limit", "limit is out of range"))
+        })
+        .transpose()?;
+    let slots = state
+        .service()
+        .find_slots(SlotQuery {
+            tenant_id: tenant,
+            resource_ids: request.resource_ids,
+            from: request.from,
+            to: request.to,
+            duration: Duration::from_millis(request.duration_ms),
+            step: Duration::from_millis(request.step_ms),
+            units,
+            limit,
+        })
+        .await?;
+    Ok(Json(SlotsResponse { slots }))
+}
+
+/// Batch exact-interval availability checks.
+#[utoipa::path(
+    post,
+    path = "/v1/availability/check",
+    tag = "availability",
+    request_body = AvailabilityCheckRequest,
+    responses(
+        (status = 200, description = "Availability results", body = Object),
+        (status = 404, description = "Unknown resource", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn check_availability(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    body: Bytes,
+) -> Result<Json<AvailabilityCheckResponse>, ApiError> {
+    let request: AvailabilityCheckRequest = parse_body(&body)?;
+    let results = state
+        .service()
+        .check_availability(tenant, request.items)
+        .await?;
+    Ok(Json(AvailabilityCheckResponse { results }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Holds
+// ---------------------------------------------------------------------------------------------
+
+/// Create a hold (supports `Idempotency-Key`).
+#[utoipa::path(
+    post,
+    path = "/v1/holds",
+    tag = "holds",
+    request_body = CreateHoldRequest,
+    responses(
+        (status = 201, description = "Hold created", body = Object),
+        (status = 409, description = "Insufficient capacity, idempotency conflict or in progress", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn create_hold(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let key = idempotency_key(&headers)?;
+    let operation = || async {
+        let request: CreateHoldRequest = parse_body(&body)?;
+        state
+            .service()
+            .create_hold(CreateHold {
+                tenant_id: tenant,
+                allocations: request.allocations,
+                ttl: request.ttl_ms.map(Duration::from_millis),
+                allow_outside_schedule: request.allow_outside_schedule,
+                metadata: request.metadata,
+            })
+            .await
+            .map_err(ApiError::from)
+    };
+    run_idempotent(
+        &state,
+        tenant,
+        "POST /v1/holds",
+        key.as_deref(),
+        &body,
+        StatusCode::CREATED,
+        operation,
+    )
+    .await
+}
+
+/// Get a hold by id.
+#[utoipa::path(
+    get,
+    path = "/v1/holds/{id}",
+    tag = "holds",
+    params(("id" = String, Path, description = "Hold id")),
+    responses(
+        (status = 200, description = "Hold", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn get_hold(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Hold>, ApiError> {
+    let id = parse_id::<HoldId>(&raw_id, "id")?;
+    Ok(Json(state.service().get_hold(tenant, id).await?))
+}
+
+/// Release a hold (idempotent).
+#[utoipa::path(
+    delete,
+    path = "/v1/holds/{id}",
+    tag = "holds",
+    params(("id" = String, Path, description = "Hold id")),
+    responses(
+        (status = 200, description = "Released (or already released/expired) hold", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 409, description = "Hold already confirmed", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn release_hold(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Hold>, ApiError> {
+    let id = parse_id::<HoldId>(&raw_id, "id")?;
+    Ok(Json(state.service().release_hold(tenant, id).await?))
+}
+
+/// Confirm a hold into a booking (supports `Idempotency-Key`).
+#[utoipa::path(
+    post,
+    path = "/v1/holds/{id}/confirm",
+    tag = "holds",
+    params(("id" = String, Path, description = "Hold id")),
+    request_body = ConfirmHoldRequest,
+    responses(
+        (status = 201, description = "Booking confirmed", body = Object),
+        (status = 409, description = "Hold expired / not active / idempotency conflict", body = ProblemDetails),
+        (status = 404, description = "Not found", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn confirm_hold(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let hold_id = parse_id::<HoldId>(&raw_id, "id")?;
+    let key = idempotency_key(&headers)?;
+    let scope = format!("POST /v1/holds/{hold_id}/confirm");
+    let operation = || async {
+        let request: ConfirmHoldRequest = parse_body_or_default(&body)?;
+        state
+            .service()
+            .confirm_hold(ConfirmHold {
+                tenant_id: tenant,
+                hold_id,
+                metadata: request.metadata,
+            })
+            .await
+            .map_err(ApiError::from)
+    };
+    run_idempotent(
+        &state,
+        tenant,
+        &scope,
+        key.as_deref(),
+        &body,
+        StatusCode::CREATED,
+        operation,
+    )
+    .await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bookings
+// ---------------------------------------------------------------------------------------------
+
+/// Create a booking directly (supports `Idempotency-Key`).
+#[utoipa::path(
+    post,
+    path = "/v1/bookings",
+    tag = "bookings",
+    request_body = CreateBookingRequest,
+    responses(
+        (status = 201, description = "Booking created", body = Object),
+        (status = 409, description = "Insufficient capacity or idempotency conflict", body = ProblemDetails),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn create_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let key = idempotency_key(&headers)?;
+    let operation = || async {
+        let request: CreateBookingRequest = parse_body(&body)?;
+        state
+            .service()
+            .create_booking(CreateBooking {
+                tenant_id: tenant,
+                allocations: request.allocations,
+                allow_outside_schedule: request.allow_outside_schedule,
+                metadata: request.metadata,
+            })
+            .await
+            .map_err(ApiError::from)
+    };
+    run_idempotent(
+        &state,
+        tenant,
+        "POST /v1/bookings",
+        key.as_deref(),
+        &body,
+        StatusCode::CREATED,
+        operation,
+    )
+    .await
+}
+
+/// Get a booking by id.
+#[utoipa::path(
+    get,
+    path = "/v1/bookings/{id}",
+    tag = "bookings",
+    params(("id" = String, Path, description = "Booking id")),
+    responses(
+        (status = 200, description = "Booking", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn get_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Booking>, ApiError> {
+    let id = parse_id::<BookingId>(&raw_id, "id")?;
+    Ok(Json(state.service().get_booking(tenant, id).await?))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ListBookingsQuery {
+    resource_id: Option<String>,
+    status: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    cursor: Option<String>,
+    limit: Option<u32>,
+}
+
+/// List bookings with filters and cursor pagination (descending by creation time).
+#[utoipa::path(
+    get,
+    path = "/v1/bookings",
+    tag = "bookings",
+    params(
+        ("resource_id" = Option<String>, Query, description = "Bookings with an allocation on this resource"),
+        ("status" = Option<String>, Query, description = "Comma-separated statuses: confirmed,cancelled,completed,no_show"),
+        ("from" = Option<String>, Query, description = "RFC 3339 lower bound for allocation overlap (requires to)"),
+        ("to" = Option<String>, Query, description = "RFC 3339 upper bound for allocation overlap (requires from)"),
+        ("limit" = Option<u32>, Query, description = "Page size (default 50, max 200)"),
+        ("cursor" = Option<String>, Query, description = "Opaque cursor from a previous page")
+    ),
+    responses(
+        (status = 200, description = "Bookings page", body = Object),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn list_bookings(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    query: Result<Query<ListBookingsQuery>, QueryRejection>,
+) -> Result<Json<PageResponse<Booking>>, ApiError> {
+    let query = parse_query(query)?;
+    let resource_id = query
+        .resource_id
+        .as_deref()
+        .map(|raw| parse_id::<ResourceId>(raw, "resource_id"))
+        .transpose()?;
+    let statuses = match query.status.as_deref() {
+        Some(raw) => raw
+            .split(',')
+            .map(|part| parse_booking_status(part.trim()))
+            .collect::<Result<Vec<_>, _>>()?,
+        None => Vec::new(),
+    };
+    let overlapping = match (query.from.as_deref(), query.to.as_deref()) {
+        (None, None) => None,
+        (Some(from), Some(to)) => Some(
+            TimeRange::new(parse_timestamp(from, "from")?, parse_timestamp(to, "to")?)
+                .map_err(ApiError::from)?,
+        ),
+        _ => {
+            return Err(ApiError::validation(
+                "from",
+                "from and to must be provided together",
+            ));
+        }
+    };
+    let page = state
+        .service()
+        .list_bookings(BookingFilter {
+            tenant_id: tenant,
+            resource_id,
+            statuses,
+            overlapping,
+            cursor: query.cursor,
+            limit: query.limit,
+        })
+        .await?;
+    Ok(Json(PageResponse {
+        items: page.items,
+        next_cursor: page.next_cursor,
+    }))
+}
+
+/// Cancel a booking (idempotent; supports `Idempotency-Key`).
+#[utoipa::path(
+    post,
+    path = "/v1/bookings/{id}/cancel",
+    tag = "bookings",
+    params(("id" = String, Path, description = "Booking id")),
+    request_body = CancelBookingRequest,
+    responses(
+        (status = 200, description = "Cancelled booking", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 409, description = "Invalid transition or idempotency conflict", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn cancel_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<Response, ApiError> {
+    let booking_id = parse_id::<BookingId>(&raw_id, "id")?;
+    let key = idempotency_key(&headers)?;
+    let scope = format!("POST /v1/bookings/{booking_id}/cancel");
+    let operation = || async {
+        let request: CancelBookingRequest = parse_body_or_default(&body)?;
+        state
+            .service()
+            .cancel_booking(CancelBooking {
+                tenant_id: tenant,
+                booking_id,
+                reason: request.reason,
+            })
+            .await
+            .map_err(ApiError::from)
+    };
+    run_idempotent(
+        &state,
+        tenant,
+        &scope,
+        key.as_deref(),
+        &body,
+        StatusCode::OK,
+        operation,
+    )
+    .await
+}
+
+/// Mark a booking as completed.
+#[utoipa::path(
+    post,
+    path = "/v1/bookings/{id}/complete",
+    tag = "bookings",
+    params(("id" = String, Path, description = "Booking id")),
+    responses(
+        (status = 200, description = "Completed booking", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 409, description = "Invalid transition", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn complete_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Booking>, ApiError> {
+    let id = parse_id::<BookingId>(&raw_id, "id")?;
+    Ok(Json(state.service().complete_booking(tenant, id).await?))
+}
+
+/// Mark a booking as no-show.
+#[utoipa::path(
+    post,
+    path = "/v1/bookings/{id}/no-show",
+    tag = "bookings",
+    params(("id" = String, Path, description = "Booking id")),
+    responses(
+        (status = 200, description = "No-show booking", body = Object),
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 409, description = "Invalid transition", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn no_show_booking(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    Path(raw_id): Path<String>,
+) -> Result<Json<Booking>, ApiError> {
+    let id = parse_id::<BookingId>(&raw_id, "id")?;
+    Ok(Json(state.service().mark_no_show(tenant, id).await?))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct ListEventsQuery {
+    after: Option<i64>,
+    limit: Option<u32>,
+}
+
+/// Poll the outbox feed.
+#[utoipa::path(
+    get,
+    path = "/v1/events",
+    tag = "events",
+    params(
+        ("after" = Option<i64>, Query, description = "Last seen sequence number"),
+        ("limit" = Option<u32>, Query, description = "Maximum number of events (default 100, max 1000)")
+    ),
+    responses(
+        (status = 200, description = "Events page", body = Object),
+        (status = 422, description = "Validation error", body = ProblemDetails)
+    )
+)]
+pub(crate) async fn list_events(
+    State(state): State<AppState>,
+    AuthTenant(tenant): AuthTenant,
+    query: Result<Query<ListEventsQuery>, QueryRejection>,
+) -> Result<Json<EventsResponse>, ApiError> {
+    let query = parse_query(query)?;
+    let events = state
+        .service()
+        .list_events(
+            tenant,
+            query.after.map(EventSeq::new),
+            query.limit.unwrap_or(100),
+        )
+        .await?;
+    let next_after = events.last().map(|event| event.seq.get());
+    Ok(Json(EventsResponse { events, next_after }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// OpenAPI document
+// ---------------------------------------------------------------------------------------------
+
+#[derive(utoipa::OpenApi)]
+#[openapi(
+    info(
+        title = "booking-kit API",
+        version = env!("CARGO_PKG_VERSION"),
+        description = "Reference HTTP API for the booking-kit kernel (availability, holds and bookings). Authenticate with `Authorization: Bearer <api-key>`."
+    ),
+    paths(
+        healthz,
+        readyz,
+        create_resource,
+        list_resources,
+        get_resource,
+        update_resource,
+        put_schedule,
+        get_schedule,
+        find_slots,
+        check_availability,
+        create_hold,
+        get_hold,
+        release_hold,
+        confirm_hold,
+        create_booking,
+        list_bookings,
+        get_booking,
+        cancel_booking,
+        complete_booking,
+        no_show_booking,
+        list_events
+    ),
+    components(schemas(
+        ProblemDetails,
+        crate::error::FieldError,
+        CreateResourceRequest,
+        UpdateResourceRequest,
+        ScheduleRequest,
+        SlotQueryRequest,
+        AvailabilityCheckRequest,
+        CreateHoldRequest,
+        ConfirmHoldRequest,
+        CreateBookingRequest,
+        CancelBookingRequest
+    ))
+)]
+struct ApiDoc;
+
+/// Returns the generated OpenAPI document for the router.
+pub fn openapi() -> utoipa::openapi::OpenApi {
+    <ApiDoc as utoipa::OpenApi>::openapi()
+}
+
+// Silence unused-import warnings when a feature subset is compiled.
+#[allow(dead_code)]
+fn _dto_anchors(_: Option<AvailabilityQuery>) {}

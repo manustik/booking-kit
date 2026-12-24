@@ -92,3 +92,64 @@ jobs:
 
       - name: PostgreSQL conformance tests
         run: cargo test -p booking-store-postgres --locked
+
+      - name: HTTP backend tests (SQLite router suite + PostgreSQL backend flow)
+        run: cargo test -p booking-http --features store-postgres --locked
+
+  docker:
+    name: docker
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: booking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d booking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/booking_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build bookingd image
+        run: docker build -t bookingd:ci .
+
+      - name: Run bookingd against PostgreSQL and smoke-test the API
+        run: |
+          set -euo pipefail
+          docker run -d --name bookingd-ci --network host \
+            -e DATABASE_URL="$TEST_DATABASE_URL" \
+            -e BIND_ADDR=127.0.0.1:8080 \
+            bookingd:ci serve --bind 127.0.0.1:8080
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/readyz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/readyz | grep -q '"status":"ready"'
+          KEY_OUTPUT=$(docker run --rm --network host -e DATABASE_URL="$TEST_DATABASE_URL" \
+            bookingd:ci api-key create --tenant 00000000-0000-0000-0000-000000000001 --label ci)
+          TOKEN=$(printf '%s\n' "$KEY_OUTPUT" | sed -n 's/^token (shown once, store it securely): //p')
+          test -n "$TOKEN"
+          RESOURCE=$(curl -fsS -X POST http://127.0.0.1:8080/v1/resources \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"kind":"staff","name":"CI smoke"}')
+          printf '%s\n' "$RESOURCE" | grep -q '"name":"CI smoke"'
+          RESOURCE_ID=$(printf '%s' "$RESOURCE" | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')
+          test -n "$RESOURCE_ID"
+          SCHEDULE=$(curl -fsS -X PUT "http://127.0.0.1:8080/v1/resources/$RESOURCE_ID/schedule" \
+            -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+            -d '{"timezone":"UTC","windows":[{"weekday":"monday","start":"09:00:00","end":"17:00:00"}]}')
+          printf '%s\n' "$SCHEDULE" | grep -q '"timezone":"UTC"'
+      - name: Container logs on failure
+        if: failure()
+        run: docker logs bookingd-ci || true
+      - name: Cleanup
+        if: always()
+        run: docker rm -f bookingd-ci || true

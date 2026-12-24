@@ -6,10 +6,11 @@ members = [
     "crates/booking-store-sqlite",
     "crates/booking-store-postgres",
     "crates/booking-conformance",
+    "crates/booking-http",
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -17,17 +18,27 @@ repository = "https://github.com/manustik/booking-kit"
 description = "Headless, storage-agnostic booking kernel: availability, holds and reservations"
 
 [workspace.dependencies]
-booking-core = { path = "crates/booking-core", version = "0.2.0" }
-booking-conformance = { path = "crates/booking-conformance", version = "0.2.0" }
+booking-core = { path = "crates/booking-core", version = "0.3.0" }
+booking-conformance = { path = "crates/booking-conformance", version = "0.3.0" }
+booking-store-sqlite = { path = "crates/booking-store-sqlite", version = "0.3.0" }
+booking-store-postgres = { path = "crates/booking-store-postgres", version = "0.3.0" }
 async-trait = "0.1.92"
+axum = "0.8.9"
+clap = { version = "4.6", features = ["derive", "env"] }
+http-body-util = "0.1.5"
 jiff = { version = "1.1.1", features = ["serde"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+sha2 = "0.11"
 sqlx = { version = "0.8.6", default-features = false }
 tempfile = "3"
 thiserror = "2.0"
-uuid = { version = "1.30", features = ["v7", "serde"] }
-tokio = { version = "1.55", features = ["rt", "rt-multi-thread", "macros", "sync"] }
+tokio = { version = "1.55", features = ["rt", "rt-multi-thread", "macros", "sync", "net", "signal", "io-util", "time"] }
+tower = { version = "0.5.3", features = ["util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+utoipa = "6.0"
+uuid = { version = "1.30", features = ["v7", "v4", "serde"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

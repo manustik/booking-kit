@@ -288,16 +288,22 @@ one place, and every store can be audited against the same orchestration tests.
 ```
 
 - **Idempotency**: `POST` on holds, bookings, confirm and cancel accepts `Idempotency-Key`
-  (1..=255 printable ASCII). Scope = tenant + route. Store request hash + response. Rules:
+  (1..=255 printable ASCII without spaces). Scope = tenant + concrete method/path (parameterized
+  routes include the entity id, e.g. `POST /v1/bookings/{id}/cancel`). The request hash is the
+  SHA-256 of the raw request body bytes. Store request hash + response (24 h TTL). Rules:
   - same key + same body within 24 h → replay the stored response (`Idempotency-Replayed: true`);
   - same key + different body → `409 idempotency_conflict`;
   - same key while first request in flight → `409 idempotency_in_progress` (client retries after a
-    short delay). Rows stuck `in_progress` for > 60 s may be reclaimed.
-- **Pagination**: `limit` (default 50, max 200) + opaque `cursor`; response
-  `{ "items": [...], "next_cursor": "..." }`.
-- **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable).
-- **OpenAPI**: generated from handlers (utoipa or aide) and committed as `openapi.json`; CI diffs
-  the committed file so contract changes are visible in review.
+    short delay). Rows stuck `in_progress` for > 60 s may be reclaimed;
+  - failed operations (4xx/5xx) release the key so the client can retry.
+- **Pagination**: bookings use `limit` (default 50, max 200) + opaque `cursor`; response
+  `{ "items": [...], "next_cursor": "..." }`. Resource listing returns `{ "items": [...] }`.
+- **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
+- **OpenAPI**: generated from the handlers with utoipa (`booking_http::openapi()`) and committed as
+  `openapi.json`; a test fails if the committed file drifts from the generated document.
+- **Implemented in v0.3.0** (`crates/booking-http`): all endpoints below, API keys hashed with
+  SHA-256, idempotency, problem+json errors, 64 KiB body limit, CLI subcommands
+  `bookingd serve` and `bookingd api-key create`.
 
 ### Endpoints
 
@@ -305,7 +311,7 @@ one place, and every store can be audited against the same orchestration tests.
 |---|---|---|---|
 | `POST` | `/v1/resources` | Create resource | `201 Resource` |
 | `GET` | `/v1/resources/{id}` | Get resource | `200 Resource` |
-| `GET` | `/v1/resources?kind=&active=&limit=&cursor=` | List resources | `200 Page<Resource>` |
+| `GET` | `/v1/resources?kind=&active=` | List resources (not paginated) | `200 { items: Resource[] }` |
 | `PATCH` | `/v1/resources/{id}` | Update policy/name/metadata/active | `200 Resource` |
 | `PUT` | `/v1/resources/{id}/schedule` | Replace schedule atomically | `200 Schedule` |
 | `GET` | `/v1/resources/{id}/schedule` | Get schedule | `200 Schedule` |

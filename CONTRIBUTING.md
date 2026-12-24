@@ -70,12 +70,23 @@ cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p booking-store-memory -p booking-store-sqlite --locked
+cargo test -p booking-http --locked
+cargo test -p booking-http --features store-postgres --no-run --locked
 cargo doc --no-deps --workspace --locked --open
 
-# PostgreSQL conformance (requires a disposable database, e.g. via Docker; CI provides one):
+# Public HTTP contract: test fails when openapi.json drifts from the handlers.
+cargo test -p booking-http --test api openapi_document_matches_committed_contract
+UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract
+
+# PostgreSQL conformance + HTTP backend (requires a disposable database; CI provides one):
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
   cargo test -p booking-store-postgres --locked
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
+  cargo test -p booking-http --features store-postgres --locked
 ```
+
+For PowerShell replace `VAR=value command` with `$env:VAR = 'value'; command` (and
+`$env:UPDATE_OPENAPI = '1'` then remove it afterwards).
 
 The PostgreSQL test creates one isolated schema per store instance and never touches existing
 tables. Without `TEST_DATABASE_URL` the test is skipped locally (the `postgres` CI job always runs
@@ -102,7 +113,7 @@ it). The `booking-store-postgres` crate needs PostgreSQL 15+ with the `btree_gis
 | `crates/booking-core` | Domain types, validation, availability engine, service layer, `Store` port. No I/O. |
 | `crates/booking-store-*` | Store implementations (SQLite, PostgreSQL to come). |
 | `crates/booking-conformance` | Shared test suite that every store must pass (not published). |
-| `crates/booking-http` (planned) | Reference HTTP server `bookingd`, OpenAPI, API-key auth, idempotency. |
+| `crates/booking-http` | Reference HTTP server `bookingd` (axum router, OpenAPI, API-key auth, idempotency). |
 | `docs/` | Design docs. Proposals that change architecture start here or in an issue. |
 
 ## Adding or changing a store

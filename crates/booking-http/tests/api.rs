@@ -1,0 +1,1456 @@
+use std::sync::{Arc, Mutex};
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use booking_core::{BookingService, Clock, ServiceConfig, TenantId, Timestamp};
+use booking_http::{Backend, build_router};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tower::ServiceExt;
+
+#[derive(Clone)]
+struct TestClock {
+    now: Arc<Mutex<Timestamp>>,
+}
+
+impl TestClock {
+    fn new(now: &str) -> Self {
+        Self {
+            now: Arc::new(Mutex::new(now.parse().expect("timestamp"))),
+        }
+    }
+
+    fn advance(&self, millis: i64) {
+        let mut guard = self.now.lock().expect("clock lock");
+        *guard = Timestamp::from_millisecond(guard.as_millisecond() + millis).expect("timestamp");
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> Timestamp {
+        *self.now.lock().expect("clock lock")
+    }
+}
+
+struct TestApp {
+    _dir: TempDir,
+    router: Router,
+    clock: TestClock,
+    tenant_b: TenantId,
+    token_a: String,
+    token_b: String,
+}
+
+const NOW: &str = "2026-07-14T06:00:00Z"; // Tuesday 08:00 Europe/Andorra (CEST)
+
+async fn test_app() -> TestApp {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let db_path = dir.path().join("booking.sqlite");
+    let backend = Backend::connect(db_path.to_str().expect("utf8 path"))
+        .await
+        .expect("backend");
+    let clock = TestClock::new(NOW);
+    let tenant_a: TenantId = "00000000-0000-0000-0000-00000000000a"
+        .parse()
+        .expect("tenant a");
+    let tenant_b: TenantId = "00000000-0000-0000-0000-00000000000b"
+        .parse()
+        .expect("tenant b");
+    let key_a = backend
+        .create_api_key(tenant_a, Some("test-a"), clock.now())
+        .await
+        .expect("key a");
+    let key_b = backend
+        .create_api_key(tenant_b, Some("test-b"), clock.now())
+        .await
+        .expect("key b");
+    let service = BookingService::new(backend, Arc::new(clock.clone()), ServiceConfig::default());
+    let router = build_router(service);
+    TestApp {
+        _dir: dir,
+        router,
+        clock,
+        tenant_b,
+        token_a: key_a.key,
+        token_b: key_b.key,
+    }
+}
+
+#[derive(Debug)]
+struct TestResponse {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Value,
+}
+
+impl TestResponse {
+    fn code(&self) -> &str {
+        self.body["code"].as_str().unwrap_or("<missing code>")
+    }
+
+    fn replayed(&self) -> bool {
+        self.headers
+            .get("idempotency-replayed")
+            .and_then(|value| value.to_str().ok())
+            == Some("true")
+    }
+}
+
+fn request(
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Option<&[u8]>,
+) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(path);
+    if let Some(token) = token {
+        builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+    }
+    if body.is_some() {
+        builder = builder.header(header::CONTENT_TYPE, "application/json");
+    }
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    builder
+        .body(match body {
+            Some(bytes) => Body::from(bytes.to_vec()),
+            None => Body::empty(),
+        })
+        .expect("build request")
+}
+
+fn json_request(
+    method: Method,
+    path: &str,
+    token: Option<&str>,
+    headers: &[(&str, &str)],
+    body: Value,
+) -> Request<Body> {
+    let bytes = serde_json::to_vec(&body).expect("serialize body");
+    request(method, path, token, headers, Some(&bytes))
+}
+
+async fn send(app: &TestApp, request: Request<Body>) -> TestResponse {
+    let response = app.router.clone().oneshot(request).await.expect("response");
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("collect body")
+        .to_bytes();
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+    };
+    TestResponse {
+        status,
+        headers,
+        body,
+    }
+}
+
+fn salon_schedule() -> Value {
+    json!({
+        "timezone": "Europe/Andorra",
+        "windows": [
+            {"weekday": "monday", "start": "09:00:00", "end": "17:00:00"},
+            {"weekday": "tuesday", "start": "09:00:00", "end": "17:00:00"},
+            {"weekday": "wednesday", "start": "09:00:00", "end": "17:00:00"},
+            {"weekday": "thursday", "start": "09:00:00", "end": "17:00:00"},
+            {"weekday": "friday", "start": "09:00:00", "end": "17:00:00"}
+        ]
+    })
+}
+
+async fn create_salon(app: &TestApp, token: &str) -> String {
+    let response = send(
+        app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some(token),
+            &[],
+            json!({"kind": "staff", "name": "Ana", "metadata": {"chair": 1}}),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED, "{:?}", response.body);
+    let id = response.body["id"]
+        .as_str()
+        .expect("resource id")
+        .to_string();
+    let response = send(
+        app,
+        json_request(
+            Method::PUT,
+            &format!("/v1/resources/{id}/schedule"),
+            Some(token),
+            &[],
+            salon_schedule(),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    id
+}
+
+fn allocation(resource_id: &str, start: &str, end: &str) -> Value {
+    json!({
+        "resource_id": resource_id,
+        "during": {"start": start, "end": end},
+        "units": 1
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test]
+async fn health_endpoints_need_no_auth() {
+    let app = test_app().await;
+    let response = send(&app, request(Method::GET, "/healthz", None, &[], None)).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body, json!({"status": "ok"}));
+
+    let response = send(&app, request(Method::GET, "/readyz", None, &[], None)).await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body, json!({"status": "ready"}));
+}
+
+#[tokio::test]
+async fn serves_over_real_tcp() {
+    let app = test_app().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app.router).await;
+    });
+
+    let mut stream = tokio::net::TcpStream::connect(addr).await.expect("connect");
+    stream
+        .write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .expect("write request");
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .await
+        .expect("read response");
+    assert!(response.starts_with("HTTP/1.1 200 OK"), "{response}");
+    assert!(response.contains("\"status\":\"ok\""), "{response}");
+    server.abort();
+}
+
+#[tokio::test]
+async fn auth_required_and_tenant_scoped_keys() {
+    let app = test_app().await;
+    let body = json!({"kind": "staff", "name": "Ana"});
+
+    let response = send(
+        &app,
+        json_request(Method::POST, "/v1/resources", None, &[], body.clone()),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(response.code(), "unauthorized");
+    assert_eq!(response.body["status"], 401);
+    assert_eq!(
+        response.headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
+    );
+    assert!(
+        response.body["type"]
+            .as_str()
+            .unwrap()
+            .ends_with("/unauthorized")
+    );
+
+    let response = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some("bk_not-a-real-key"),
+            &[],
+            body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+    assert_eq!(response.code(), "unauthorized");
+
+    let response = send(
+        &app,
+        json_request(Method::POST, "/v1/resources", Some(&app.token_a), &[], body),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED);
+    let resource_id = response.body["id"].as_str().unwrap().to_string();
+
+    // Tenant B cannot see tenant A's resource.
+    let response = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/resources/{resource_id}"),
+            Some(&app.token_b),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::NOT_FOUND);
+    assert_eq!(response.code(), "not_found");
+
+    let response = send(
+        &app,
+        request(Method::GET, "/v1/resources", Some(&app.token_b), &[], None),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body["items"], json!([]));
+}
+
+#[tokio::test]
+async fn full_hold_confirm_booking_flow_and_idempotency() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    // Slot search: 09:00-12:00 local (07:00-10:00Z), hourly appointments.
+    let response = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/slots",
+            Some(&token),
+            &[],
+            json!({
+                "resource_ids": [resource_id],
+                "from": "2026-07-14T07:00:00Z",
+                "to": "2026-07-14T10:00:00Z",
+                "duration_ms": 3_600_000,
+                "step_ms": 3_600_000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK, "{:?}", response.body);
+    let starts: Vec<&str> = response.body["slots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|slot| slot["start"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        starts,
+        vec![
+            "2026-07-14T07:00:00Z",
+            "2026-07-14T08:00:00Z",
+            "2026-07-14T09:00:00Z"
+        ]
+    );
+
+    // Create hold with idempotency key.
+    let hold_body = json!({
+        "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+        "ttl_ms": 900_000,
+        "metadata": {"customer": "c1"}
+    });
+    let idempotency = [("Idempotency-Key", "hold-attempt-1")];
+    let first = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &idempotency,
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(first.status, StatusCode::CREATED, "{:?}", first.body);
+    assert!(!first.replayed());
+    assert_eq!(first.body["status"], "active");
+    assert_eq!(first.body["expires_at"], "2026-07-14T06:15:00Z");
+    let hold_id = first.body["id"].as_str().unwrap().to_string();
+
+    // Same key + same body: replay, same status and body.
+    let replay = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &idempotency,
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::CREATED);
+    assert!(replay.replayed());
+    assert_eq!(replay.body, first.body);
+
+    // Same key + different body: conflict.
+    let mut changed = hold_body.clone();
+    changed["ttl_ms"] = json!(600_000);
+    let conflict = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &idempotency,
+            changed,
+        ),
+    )
+    .await;
+    assert_eq!(conflict.status, StatusCode::CONFLICT);
+    assert_eq!(conflict.code(), "idempotency_conflict");
+
+    // Different key, same slot: insufficient capacity; failed attempt must release its key.
+    let second_key = [("Idempotency-Key", "hold-attempt-2")];
+    let blocked = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &second_key,
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::CONFLICT);
+    assert_eq!(blocked.code(), "insufficient_capacity");
+
+    // Confirm hold with idempotency and metadata; replay works for confirm too.
+    let confirm_body = json!({"metadata": {"payment": "pi_1"}});
+    let confirm_key = [("Idempotency-Key", "confirm-attempt-1")];
+    let confirm_url = format!("/v1/holds/{hold_id}/confirm");
+    let confirmed = send(
+        &app,
+        json_request(
+            Method::POST,
+            &confirm_url,
+            Some(&token),
+            &confirm_key,
+            confirm_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(
+        confirmed.status,
+        StatusCode::CREATED,
+        "{:?}",
+        confirmed.body
+    );
+    assert_eq!(confirmed.body["status"], "confirmed");
+    assert_eq!(confirmed.body["metadata"], json!({"payment": "pi_1"}));
+    assert_eq!(confirmed.body["allocations"][0]["units"], 1);
+    let booking_id = confirmed.body["id"].as_str().unwrap().to_string();
+
+    let confirm_replay = send(
+        &app,
+        json_request(
+            Method::POST,
+            &confirm_url,
+            Some(&token),
+            &confirm_key,
+            confirm_body,
+        ),
+    )
+    .await;
+    assert_eq!(confirm_replay.status, StatusCode::CREATED);
+    assert!(confirm_replay.replayed());
+    assert_eq!(confirm_replay.body, confirmed.body);
+
+    // Hold is now confirmed: without idempotency key it cannot be confirmed/released again.
+    let response = send(
+        &app,
+        json_request(Method::POST, &confirm_url, Some(&token), &[], json!({})),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(response.code(), "hold_not_active");
+    let response = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/holds/{hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(response.code(), "hold_not_active");
+
+    let response = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/holds/{hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::OK);
+    assert_eq!(response.body["status"], "confirmed");
+    assert_eq!(response.body["confirmed_booking_id"], json!(booking_id));
+
+    // Confirmed booking keeps blocking the slot.
+    let blocked_again = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(blocked_again.status, StatusCode::CONFLICT);
+    assert_eq!(blocked_again.code(), "insufficient_capacity");
+
+    // Cancel with idempotency key (empty body allowed).
+    let cancel_url = format!("/v1/bookings/{booking_id}/cancel");
+    let cancel_key = [("Idempotency-Key", "cancel-attempt-1")];
+    let cancelled = send(
+        &app,
+        request(Method::POST, &cancel_url, Some(&token), &cancel_key, None),
+    )
+    .await;
+    assert_eq!(cancelled.status, StatusCode::OK, "{:?}", cancelled.body);
+    assert_eq!(cancelled.body["status"], "cancelled");
+    assert_eq!(cancelled.body["cancelled_at"], "2026-07-14T06:00:00Z");
+    assert!(cancelled.body["cancel_reason"].is_null());
+
+    let cancel_replay = send(
+        &app,
+        request(Method::POST, &cancel_url, Some(&token), &cancel_key, None),
+    )
+    .await;
+    assert_eq!(cancel_replay.status, StatusCode::OK);
+    assert!(cancel_replay.replayed());
+    assert_eq!(cancel_replay.body, cancelled.body);
+
+    // Cancelling again with a new key is idempotent.
+    let cancelled_again = send(
+        &app,
+        json_request(
+            Method::POST,
+            &cancel_url,
+            Some(&token),
+            &[("Idempotency-Key", "cancel-attempt-2")],
+            json!({"reason": "late"}),
+        ),
+    )
+    .await;
+    assert_eq!(cancelled_again.status, StatusCode::OK);
+    assert_eq!(cancelled_again.body["status"], "cancelled");
+    assert_eq!(cancelled_again.body["cancelled_at"], "2026-07-14T06:00:00Z");
+
+    // Capacity is free again: the key from the failed attempt can now be used successfully.
+    let retried = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &second_key,
+            hold_body,
+        ),
+    )
+    .await;
+    assert_eq!(retried.status, StatusCode::CREATED, "{:?}", retried.body);
+    assert!(!retried.replayed());
+    let new_hold_id = retried.body["id"].as_str().unwrap().to_string();
+
+    // Release the hold (idempotent).
+    let released = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/holds/{new_hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(released.status, StatusCode::OK);
+    assert_eq!(released.body["status"], "released");
+    let released_again = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/holds/{new_hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(released_again.status, StatusCode::OK);
+    assert_eq!(released_again.body["status"], "released");
+
+    // Events feed: the failed attempt produced no event; every committed mutation did.
+    let events = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    assert_eq!(events.status, StatusCode::OK, "{:?}", events.body);
+    let kinds: Vec<&str> = events.body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "hold.created",
+            "hold.confirmed",
+            "booking.created",
+            "booking.cancelled",
+            "hold.created",
+            "hold.released"
+        ]
+    );
+    let next_after = events.body["next_after"].as_i64().unwrap();
+    assert_eq!(events.body["events"][2]["payload"]["source"], "hold");
+
+    let tail = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/events?after={next_after}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(tail.status, StatusCode::OK);
+    assert_eq!(tail.body["events"], json!([]));
+    assert!(tail.body["next_after"].is_null());
+}
+
+#[tokio::test]
+async fn booking_lifecycle_filters_and_pagination() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    let slots = [
+        ("07:00:00Z", "08:00:00Z"),
+        ("08:00:00Z", "09:00:00Z"),
+        ("09:00:00Z", "10:00:00Z"),
+    ];
+    let mut booking_ids = Vec::new();
+    for (start, end) in slots {
+        let response = send(
+            &app,
+            json_request(
+                Method::POST,
+                "/v1/bookings",
+                Some(&token),
+                &[],
+                json!({
+                    "allocations": [allocation(&resource_id, &format!("2026-07-14T{start}"), &format!("2026-07-14T{end}"))],
+                    "metadata": {"source": "test"}
+                }),
+            ),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::CREATED, "{:?}", response.body);
+        booking_ids.push(response.body["id"].as_str().unwrap().to_string());
+    }
+
+    // Complete, no-show and cancel one booking each.
+    let completed = send(
+        &app,
+        request(
+            Method::POST,
+            &format!("/v1/bookings/{}/complete", booking_ids[0]),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(completed.status, StatusCode::OK);
+    assert_eq!(completed.body["status"], "completed");
+    assert_eq!(completed.body["completed_at"], NOW);
+
+    let no_show = send(
+        &app,
+        request(
+            Method::POST,
+            &format!("/v1/bookings/{}/no-show", booking_ids[1]),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(no_show.status, StatusCode::OK);
+    assert_eq!(no_show.body["status"], "no_show");
+
+    let cancelled = send(
+        &app,
+        json_request(
+            Method::POST,
+            &format!("/v1/bookings/{}/cancel", booking_ids[2]),
+            Some(&token),
+            &[],
+            json!({"reason": "customer request"}),
+        ),
+    )
+    .await;
+    assert_eq!(cancelled.status, StatusCode::OK);
+    assert_eq!(cancelled.body["cancel_reason"], "customer request");
+
+    // Invalid transitions.
+    for path in ["complete", "no-show"] {
+        let response = send(
+            &app,
+            request(
+                Method::POST,
+                &format!("/v1/bookings/{}/{path}", booking_ids[2]),
+                Some(&token),
+                &[],
+                None,
+            ),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::CONFLICT);
+        assert_eq!(response.code(), "invalid_transition");
+    }
+    let response = send(
+        &app,
+        json_request(
+            Method::POST,
+            &format!("/v1/bookings/{}/cancel", booking_ids[0]),
+            Some(&token),
+            &[],
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CONFLICT);
+    assert_eq!(response.code(), "invalid_transition");
+
+    // List all.
+    let all = send(
+        &app,
+        request(Method::GET, "/v1/bookings", Some(&token), &[], None),
+    )
+    .await;
+    assert_eq!(all.status, StatusCode::OK);
+    assert_eq!(all.body["items"].as_array().unwrap().len(), 3);
+    assert!(all.body["next_cursor"].is_null());
+
+    // Status filter (comma separated).
+    let filtered = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/bookings?status=cancelled,no_show",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(filtered.status, StatusCode::OK);
+    let mut statuses: Vec<&str> = filtered.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["status"].as_str().unwrap())
+        .collect();
+    statuses.sort();
+    assert_eq!(statuses, vec!["cancelled", "no_show"]);
+
+    // Resource filter.
+    let by_resource = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/bookings?resource_id={resource_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(by_resource.body["items"].as_array().unwrap().len(), 3);
+
+    // Overlap filter: [08:00Z, 09:00Z) only overlaps the second booking.
+    let overlapping = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/bookings?from=2026-07-14T08:00:00Z&to=2026-07-14T09:00:00Z",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(overlapping.status, StatusCode::OK);
+    assert_eq!(overlapping.body["items"].as_array().unwrap().len(), 1);
+    assert_eq!(overlapping.body["items"][0]["id"], json!(booking_ids[1]));
+
+    // Cursor pagination, 2 per page.
+    let page1 = send(
+        &app,
+        request(Method::GET, "/v1/bookings?limit=2", Some(&token), &[], None),
+    )
+    .await;
+    assert_eq!(page1.status, StatusCode::OK);
+    assert_eq!(page1.body["items"].as_array().unwrap().len(), 2);
+    let cursor = page1.body["next_cursor"].as_str().unwrap().to_string();
+    let page2 = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/bookings?limit=2&cursor={cursor}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(page2.status, StatusCode::OK);
+    assert_eq!(page2.body["items"].as_array().unwrap().len(), 1);
+    assert!(page2.body["next_cursor"].is_null());
+    let mut seen: Vec<String> = page1.body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(page2.body["items"].as_array().unwrap().iter())
+        .map(|item| item["id"].as_str().unwrap().to_string())
+        .collect();
+    seen.sort();
+    let mut expected = booking_ids.clone();
+    expected.sort();
+    assert_eq!(seen, expected);
+
+    // Invalid query parameters and errors.
+    for path in [
+        "/v1/bookings?status=bogus",
+        "/v1/bookings?from=2026-07-14T08:00:00Z",
+        "/v1/bookings?limit=0",
+        "/v1/bookings?limit=500",
+    ] {
+        let response = send(&app, request(Method::GET, path, Some(&token), &[], None)).await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY, "{path}");
+        assert_eq!(response.code(), "validation_error", "{path}");
+    }
+
+    let missing = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/bookings/0198c3c4-0000-7000-8000-000000000000",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
+
+    let bad_id = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/bookings/not-a-uuid",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(bad_id.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_id.code(), "validation_error");
+}
+
+#[tokio::test]
+async fn hold_expiry_and_release_api() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+    let hold_body = json!({
+        "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+        "ttl_ms": 60_000
+    });
+
+    // TTL validation.
+    for ttl in [0, 3_600_001] {
+        let mut bad = hold_body.clone();
+        bad["ttl_ms"] = json!(ttl);
+        let response = send(
+            &app,
+            json_request(Method::POST, "/v1/holds", Some(&token), &[], bad),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(response.code(), "validation_error");
+    }
+
+    // Invalid Idempotency-Key (contains a space) is rejected before touching storage.
+    let bad_key = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[("Idempotency-Key", "bad key")],
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(bad_key.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_key.code(), "validation_error");
+
+    let created = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED);
+    assert_eq!(created.body["expires_at"], "2026-07-14T06:01:00Z");
+    let hold_id = created.body["id"].as_str().unwrap().to_string();
+
+    // Advance exactly to expires_at: the hold is logically expired.
+    app.clock.advance(60_000);
+    let fetched = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/holds/{hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(fetched.status, StatusCode::OK);
+    assert_eq!(fetched.body["status"], "expired");
+    assert_eq!(fetched.body["ended_at"], "2026-07-14T06:01:00Z");
+
+    let confirm = send(
+        &app,
+        json_request(
+            Method::POST,
+            &format!("/v1/holds/{hold_id}/confirm"),
+            Some(&token),
+            &[],
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(confirm.status, StatusCode::CONFLICT);
+    assert_eq!(confirm.code(), "hold_expired");
+
+    // Capacity is free again after expiry; releasing an expired hold is idempotent.
+    let next = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            hold_body.clone(),
+        ),
+    )
+    .await;
+    assert_eq!(next.status, StatusCode::CREATED);
+    let next_id = next.body["id"].as_str().unwrap().to_string();
+
+    let release_expired = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/holds/{hold_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(release_expired.status, StatusCode::OK);
+    assert_eq!(release_expired.body["status"], "expired");
+
+    let released = send(
+        &app,
+        request(
+            Method::DELETE,
+            &format!("/v1/holds/{next_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(released.status, StatusCode::OK);
+    assert_eq!(released.body["status"], "released");
+
+    let hold_after_release = send(
+        &app,
+        json_request(Method::POST, "/v1/holds", Some(&token), &[], hold_body),
+    )
+    .await;
+    assert_eq!(hold_after_release.status, StatusCode::CREATED);
+
+    let unknown = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/holds/0198c3c4-0000-7000-8000-000000000000",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(unknown.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn availability_and_validation_errors() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    // Malformed JSON -> 400 problem+json.
+    let malformed = send(
+        &app,
+        request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token),
+            &[],
+            Some(b"{not json"),
+        ),
+    )
+    .await;
+    assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
+    assert_eq!(malformed.code(), "validation_error");
+
+    // Semantic validation -> 422 with field list.
+    let invalid = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token),
+            &[],
+            json!({"kind": "Bad Kind", "name": "x"}),
+        ),
+    )
+    .await;
+    assert_eq!(invalid.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid.code(), "validation_error");
+    assert_eq!(invalid.body["errors"][0]["field"], "kind");
+
+    let invalid_metadata = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token),
+            &[],
+            json!({"kind": "staff", "name": "x", "metadata": [1, 2]}),
+        ),
+    )
+    .await;
+    assert_eq!(invalid_metadata.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(invalid_metadata.code(), "validation_error");
+
+    // Patch resource: deactivate -> availability reports resource_inactive.
+    let patched = send(
+        &app,
+        json_request(
+            Method::PATCH,
+            &format!("/v1/resources/{resource_id}"),
+            Some(&token),
+            &[],
+            json!({"active": false, "name": "Ana Ruiz"}),
+        ),
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK);
+    assert_eq!(patched.body["active"], false);
+    assert_eq!(patched.body["name"], "Ana Ruiz");
+
+    let inactive_check = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/check",
+            Some(&token),
+            &[],
+            json!({"items": [{
+                "resource_id": resource_id,
+                "during": {"start": "2026-07-14T07:00:00Z", "end": "2026-07-14T08:00:00Z"},
+                "units": 1
+            }]}),
+        ),
+    )
+    .await;
+    assert_eq!(inactive_check.status, StatusCode::OK);
+    assert_eq!(inactive_check.body["results"][0]["available"], false);
+    assert_eq!(
+        inactive_check.body["results"][0]["reason"],
+        "resource_inactive"
+    );
+
+    // Reactivate and test schedule containment via check + direct booking.
+    let reactivated = send(
+        &app,
+        json_request(
+            Method::PATCH,
+            &format!("/v1/resources/{resource_id}"),
+            Some(&token),
+            &[],
+            json!({"active": true, "policy": {"capacity": 1, "buffer_after_ms": 900_000}}),
+        ),
+    )
+    .await;
+    assert_eq!(reactivated.status, StatusCode::OK, "{:?}", reactivated.body);
+    assert_eq!(reactivated.body["active"], true);
+    assert_eq!(reactivated.body["policy"]["capacity"], 1);
+    assert_eq!(reactivated.body["policy"]["buffer_after_ms"], 900_000);
+    let check = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/check",
+            Some(&token),
+            &[],
+            json!({"items": [
+                {
+                    "resource_id": resource_id,
+                    "during": {"start": "2026-07-14T07:00:00Z", "end": "2026-07-14T08:00:00Z"},
+                    "units": 1
+                },
+                {
+                    "resource_id": resource_id,
+                    "during": {"start": "2026-07-14T16:00:00Z", "end": "2026-07-14T17:00:00Z"},
+                    "units": 1
+                }
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(check.status, StatusCode::OK);
+    assert_eq!(check.body["results"][0]["available"], true);
+    assert_eq!(check.body["results"][1]["reason"], "outside_schedule");
+
+    // Outside schedule booking is rejected unless allow_outside_schedule is true.
+    let outside = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/bookings",
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T16:00:00Z", "2026-07-14T17:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(outside.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(outside.code(), "outside_schedule");
+
+    let override_booking = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/bookings",
+            Some(&token),
+            &[],
+            json!({
+                "allocations": [allocation(&resource_id, "2026-07-14T16:00:00Z", "2026-07-14T17:00:00Z")],
+                "allow_outside_schedule": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        override_booking.status,
+        StatusCode::CREATED,
+        "{:?}",
+        override_booking.body
+    );
+
+    // Validation errors from the query layer.
+    let bad_units = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/slots",
+            Some(&token),
+            &[],
+            json!({
+                "resource_ids": [resource_id],
+                "from": "2026-07-14T07:00:00Z",
+                "to": "2026-07-14T10:00:00Z",
+                "duration_ms": 3_600_000,
+                "step_ms": 3_600_000,
+                "units": 0
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(bad_units.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_units.body["errors"][0]["field"], "units");
+
+    let bad_duration = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/slots",
+            Some(&token),
+            &[],
+            json!({
+                "resource_ids": [resource_id],
+                "from": "2026-07-14T07:00:00Z",
+                "to": "2026-07-14T10:00:00Z",
+                "duration_ms": 0,
+                "step_ms": 3_600_000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(bad_duration.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_duration.code(), "validation_error");
+
+    let unknown_resource_slot = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/slots",
+            Some(&token),
+            &[],
+            json!({
+                "resource_ids": ["0198c3c4-0000-7000-8000-000000000000"],
+                "from": "2026-07-14T07:00:00Z",
+                "to": "2026-07-14T10:00:00Z",
+                "duration_ms": 3_600_000,
+                "step_ms": 3_600_000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(unknown_resource_slot.status, StatusCode::NOT_FOUND);
+
+    // Unknown schedule -> 404; invalid schedule timezone -> 422.
+    let unknown_schedule = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/resources/0198c3c4-0000-7000-8000-000000000000/schedule",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(unknown_schedule.status, StatusCode::NOT_FOUND);
+
+    let bad_schedule = send(
+        &app,
+        json_request(
+            Method::PUT,
+            &format!("/v1/resources/{resource_id}/schedule"),
+            Some(&token),
+            &[],
+            json!({"timezone": "Mars/Olympus", "windows": []}),
+        ),
+    )
+    .await;
+    assert_eq!(bad_schedule.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(bad_schedule.body["errors"][0]["field"], "timezone");
+
+    // Invalid JSON types (e.g. units = 0) are rejected as invalid request body.
+    let zero_units = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({"allocations": [{
+                "resource_id": resource_id,
+                "during": {"start": "2026-07-14T07:00:00Z", "end": "2026-07-14T08:00:00Z"},
+                "units": 0
+            }]}),
+        ),
+    )
+    .await;
+    assert_eq!(zero_units.status, StatusCode::BAD_REQUEST);
+    assert_eq!(zero_units.code(), "validation_error");
+}
+
+#[tokio::test]
+async fn multi_tenant_isolation_api() {
+    let app = test_app().await;
+    let token_a = app.token_a.clone();
+    let token_b = app.token_b.clone();
+    let resource_id = create_salon(&app, &token_a).await;
+
+    let booking = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/bookings",
+            Some(&token_a),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(booking.status, StatusCode::CREATED);
+    let booking_id = booking.body["id"].as_str().unwrap().to_string();
+
+    let hold = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token_a),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T08:00:00Z", "2026-07-14T09:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(hold.status, StatusCode::CREATED);
+    let hold_id = hold.body["id"].as_str().unwrap().to_string();
+
+    // Tenant B sees nothing and cannot mutate tenant A's data.
+    let cases = [
+        (Method::GET, format!("/v1/resources/{resource_id}"), None),
+        (Method::GET, format!("/v1/bookings/{booking_id}"), None),
+        (Method::GET, format!("/v1/holds/{hold_id}"), None),
+        (Method::DELETE, format!("/v1/holds/{hold_id}"), None),
+        (
+            Method::POST,
+            format!("/v1/bookings/{booking_id}/cancel"),
+            Some(json!({})),
+        ),
+    ];
+    for (method, path, body) in cases {
+        let response = match body {
+            Some(body) => send(&app, json_request(method, &path, Some(&token_b), &[], body)).await,
+            None => send(&app, request(method, &path, Some(&token_b), &[], None)).await,
+        };
+        assert_eq!(response.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(response.code(), "not_found", "{path}");
+    }
+
+    let create_with_foreign_resource = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token_b),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T09:00:00Z", "2026-07-14T10:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(create_with_foreign_resource.status, StatusCode::NOT_FOUND);
+
+    let lists = ["/v1/resources", "/v1/bookings", "/v1/events"];
+    for path in lists {
+        let response = send(&app, request(Method::GET, path, Some(&token_b), &[], None)).await;
+        assert_eq!(response.status, StatusCode::OK, "{path}");
+        match path {
+            "/v1/events" => assert_eq!(response.body["events"], json!([])),
+            _ => assert_eq!(response.body["items"], json!([])),
+        }
+    }
+
+    // Tenant B's own data is independent.
+    let response = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token_b),
+            &[],
+            json!({"kind": "room", "name": "B room"}),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::CREATED);
+
+    // Tenant id of key B is the B tenant.
+    assert_eq!(
+        app.tenant_b.to_string(),
+        "00000000-0000-0000-0000-00000000000b"
+    );
+}
+
+#[test]
+fn openapi_document_matches_committed_contract() {
+    let generated = serde_json::to_value(booking_http::openapi()).expect("openapi json");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../openapi.json");
+    if std::env::var("UPDATE_OPENAPI").as_deref() == Ok("1") {
+        let pretty = serde_json::to_string_pretty(&generated).expect("pretty openapi");
+        std::fs::write(&path, format!("{pretty}\n")).expect("write openapi.json");
+        return;
+    }
+    let committed: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect(
+            "openapi.json is missing; run with UPDATE_OPENAPI=1 cargo test -p booking-http",
+        ))
+        .expect("committed openapi.json is valid JSON");
+    assert_eq!(
+        committed, generated,
+        "openapi.json is out of date; run UPDATE_OPENAPI=1 cargo test -p booking-http"
+    );
+    let paths = committed["paths"].as_object().expect("paths object");
+    for expected in [
+        "/healthz",
+        "/readyz",
+        "/v1/resources",
+        "/v1/resources/{id}/schedule",
+        "/v1/availability/slots",
+        "/v1/holds",
+        "/v1/holds/{id}/confirm",
+        "/v1/bookings",
+        "/v1/bookings/{id}/cancel",
+        "/v1/events",
+    ] {
+        assert!(paths.contains_key(expected), "missing path {expected}");
+    }
+}
