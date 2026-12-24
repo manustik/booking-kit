@@ -172,6 +172,8 @@ pub enum EventKind {
     BookingCompleted,
     #[serde(rename = "booking.no_show")]
     BookingNoShow,
+    #[serde(rename = "booking.rescheduled")]
+    BookingRescheduled,
 }
 
 /// Event to be appended to the outbox. The store assigns the `seq`.

@@ -108,15 +108,33 @@ Delivered:
 **Definition of done met:** `docker build` + container against PostgreSQL passes in CI; HTTP
 integration tests cover every endpoint and error class; all checks green.
 
-### v0.4.0 — Operations and extensions
+### v0.4.0 — Operations and extensions — **implemented**
 
-- Reschedule booking (atomic swap of allocations, `booking.rescheduled` event).
-- Safeguards: `delete_resource` policy (refuse or soft-delete if allocations exist), outbox prune
-  helper, idempotency cleanup helper.
-- Optional Prometheus metrics endpoint (`/metrics`) and structured `tracing` spans.
-- Housekeeping CLI: `bookingd sweep` (delete expired holds/old idempotency rows), backup/restore
-  notes for SQLite/Postgres.
-- Concurrency tuning notes for Postgres (pool size, statement timeouts).
+Delivered:
+
+- **Reschedule**: `BookingService::reschedule_booking` + `StoreTx::{deactivate_booking_allocations,
+  update_booking_reschedule}` + `booking.rescheduled` event (`{ booking, previous_allocations }`).
+  Atomic swap inside one transaction, self-exclusion from capacity, rollback leaves old
+  allocations and emits no event. HTTP `POST /v1/bookings/{id}/reschedule` with `Idempotency-Key`.
+  New conformance scenario `rescheduling_lifecycle` (release old slot, block new slot, failed
+  reschedule rollback, outside schedule, overlapping request, terminal states, tenant isolation).
+- **Soft delete**: `DELETE /v1/resources/{id}` sets `active = false` (idempotent); existing holds
+  and bookings stay valid, new ones get `422 resource_inactive`. No hard delete in the API.
+- **Maintenance**: `Backend::sweep` + `bookingd sweep [--outbox-retention-days N]` — purges
+  expired holds in a transaction, deletes expired idempotency keys, optionally prunes old outbox
+  events; returns counts.
+- **Observability**: `GET /metrics` Prometheus text counters (`bookingd_http_requests_total`,
+  `bookingd_http_responses_total{class=...}`) + one structured `http_request` log line per request
+  (method, path, status, elapsed_ms).
+- **Operations docs**: [`docs/06-operations.md`](06-operations.md) — backends, reschedule/resource
+  lifecycle, sweep, metrics, structured logs, tuning (pool, locks, SQLite single writer, timeouts),
+  SQLite/Postgres backup & restore, security checklist and current limitations.
+- Tests: conformance 9th scenario (all stores incl. PostgreSQL CI), HTTP tests for reschedule
+  (idempotency replay, old slot free, new slot blocked, failed reschedule no-op/no event, terminal
+  transition), soft delete, metrics counters, sweep pruning, CLI `sweep`, OpenAPI drift.
+- Deferred to v0.5+: `QuoteProvider` hook, pluggable ID/clock generators, proptest/fuzz/Criterion
+  hardening, vertical example binaries, API key revoke CLI, release automation (crates.io token
+  pending).
 
 ### v0.5.0 — Extension points
 

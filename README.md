@@ -5,9 +5,10 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.3.0 implemented: `booking-core`, the three stores
-> (memory, SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd`
-> reference HTTP server (`booking-http`). Next: hardening, benchmarks and vertical examples (see
+> Status: **early development** — v0.4.0 implemented: `booking-core`, the three stores (memory,
+> SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd` HTTP server
+> (`booking-http`) with rescheduling, soft-delete, Prometheus metrics and maintenance sweep. Next:
+> extension hooks, vertical examples and publishing (see
 > [`docs/05-roadmap.md`](docs/05-roadmap.md)).
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
@@ -31,7 +32,8 @@ for a time interval*.
 - Stores: in-memory (reference), SQLite (single binary, WAL, serialized writers), PostgreSQL
   (production: row locks + `EXCLUDE USING gist` against overbooking)
 - Reference HTTP server `bookingd` (`booking-http`): axum, OpenAPI, bearer API keys, idempotent
-  mutations, problem+json errors, Docker image + Compose file
+  mutations, atomic rescheduling, soft-delete, Prometheus `/metrics`, structured request logs,
+  `bookingd sweep` maintenance, Docker image + Compose file
 
 ## What it is not
 
@@ -43,12 +45,12 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.3.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.3.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.3.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.3.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.3.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, Docker image. | v0.3.0 |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.4.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.4.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v0.4.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.4.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.4.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.4.0 |
 
 ## Quick look (library)
 
@@ -128,6 +130,11 @@ The full contract lives in [`openapi.json`](openapi.json), generated from the ha
 a test fails if the committed file drifts. Cargo features: `store-sqlite` (default) and
 `store-postgres` (accepts `postgres://` URLs; build the Docker image already enables it).
 
+Operations: `POST /v1/bookings/{id}/reschedule` (atomic, idempotent), `DELETE /v1/resources/{id}`
+(soft delete), `GET /metrics` (Prometheus counters), and `bookingd sweep [--outbox-retention-days
+N]` for maintenance. Backup/restore, tuning, metrics and security notes live in
+[`docs/06-operations.md`](docs/06-operations.md).
+
 ## Verify locally
 
 ```sh
@@ -155,6 +162,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
 3. [Public API (Rust + HTTP)](docs/03-public-api.md)
 4. [PostgreSQL schema](docs/04-postgres-schema.md)
 5. [Roadmap and governance](docs/05-roadmap.md)
+6. [Operations guide](docs/06-operations.md)
 
 ## Repository and naming
 

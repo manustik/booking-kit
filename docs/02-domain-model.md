@@ -202,8 +202,14 @@ Notes:
 - `completed` and `no_show` keep their allocations active forever as history; they are in the past,
   so they never conflict with future capacity. Marking a no-show does not free the remaining slot
   mid-window (walk-in reuse is product logic and a post-v1 extension).
-- Metadata is immutable after creation in the MVP.
-- **Reschedule** (atomic swap of allocations keeping the booking id) is planned for v0.4.
+- Metadata is immutable after creation (including across reschedules).
+- **Reschedule** (`reschedule_booking`, v0.4): only `confirmed` bookings; inside one transaction
+  the old allocations are deactivated, the new ones validated (schedule, duration, advance,
+  overlaps) and capacity-checked against everyone else, then inserted and the booking updated
+  (`updated_at`, same id/metadata/history). Any failure rolls everything back and emits no event.
+  On success a `booking.rescheduled` event is appended with `{ booking, previous_allocations }`.
+  Reads of a rescheduled booking return the active (new) allocations; cancelled bookings with no
+  active rows still return their historical allocations.
 - Cancellation is allowed in any state where the booking is `confirmed`, regardless of whether the
   stay/appointment already started (products enforce cancellation policies).
 
@@ -277,10 +283,10 @@ global monotonic `seq` (per store), a UUIDv7 `id`, `tenant_id`, `kind`, optional
 | `booking.cancelled` | A booking is cancelled |
 | `booking.completed` | A booking is marked completed |
 | `booking.no_show` | A booking is marked no-show |
+| `booking.rescheduled` | A confirmed booking is rescheduled (`{ booking, previous_allocations }`) |
 
-`hold.expired` and `booking.rescheduled` are not emitted in the MVP (expiry is lazy; reschedule is
-post-MVP). Consumers read the feed with `list_events(after_seq, limit)`; delivery via webhooks is a
-separate companion runtime.
+`hold.expired` is not emitted (expiry is lazy). Consumers read the feed with
+`list_events(after_seq, limit)`; delivery via webhooks is a separate companion runtime.
 
 ## 10. Errors
 
@@ -317,5 +323,10 @@ Wrong-tenant ids are always reported as `NotFound` (never reveal that the id exi
    IANA zone with the documented DST policy.
 6. **Explicit validation.** Every rule in this document returns an error instead of silently
    adjusting the request.
-7. **History is append-only for events.** Outbox rows are never updated or deleted by the kernel.
+7. **History is append-only for events.** The kernel never updates outbox rows; old events are only
+   pruned by the explicit maintenance sweep (`bookingd sweep --outbox-retention-days`).
 8. **Schedule containment is about the actual interval; capacity is about the blocked interval.**
+9. **Reschedule is all-or-nothing.** Old allocations stay active if the new ones fail any check;
+   a successful reschedule emits exactly one `booking.rescheduled` event.
+10. **Resources are soft-deleted.** `active = false` prevents new holds/bookings but never
+    invalidates existing ones; the API has no hard delete.

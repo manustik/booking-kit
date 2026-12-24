@@ -157,6 +157,23 @@
         ],
         "type": "object"
       },
+      "RescheduleBookingRequest": {
+        "properties": {
+          "allocations": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "allow_outside_schedule": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allocations"
+        ],
+        "type": "object"
+      },
       "ScheduleRequest": {
         "properties": {
           "exceptions": {
@@ -262,7 +279,7 @@
       "name": "Apache-2.0"
     },
     "title": "booking-kit API",
-    "version": "0.3.0"
+    "version": "0.4.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -282,6 +299,27 @@
           }
         },
         "summary": "Liveness probe: the process is running.",
+        "tags": [
+          "health"
+        ]
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "metrics",
+        "responses": {
+          "200": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Prometheus text exposition format"
+          }
+        },
+        "summary": "Prometheus metrics in text exposition format (no authentication; expose it on a private\nnetwork or scrape it from inside the deployment).",
         "tags": [
           "health"
         ]
@@ -766,6 +804,78 @@
         ]
       }
     },
+    "/v1/bookings/{id}/reschedule": {
+      "post": {
+        "operationId": "reschedule_booking",
+        "parameters": [
+          {
+            "description": "Booking id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RescheduleBookingRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Rescheduled booking"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Insufficient capacity, invalid transition or idempotency conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Validation error"
+          }
+        },
+        "summary": "Atomically reschedule a confirmed booking (keeps its id and metadata; supports\n`Idempotency-Key`).",
+        "tags": [
+          "bookings"
+        ]
+      }
+    },
     "/v1/events": {
       "get": {
         "operationId": "list_events",
@@ -1126,6 +1236,56 @@
       }
     },
     "/v1/resources/{id}": {
+      "delete": {
+        "operationId": "delete_resource",
+        "parameters": [
+          {
+            "description": "Resource id",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Deactivated resource"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Not found"
+          }
+        },
+        "summary": "Soft-delete a resource (`active = false`, idempotent). Existing holds and bookings stay\nvalid; new holds/bookings are rejected with `resource_inactive`. Resources are never\nhard-deleted through the API.",
+        "tags": [
+          "resources"
+        ]
+      },
       "get": {
         "operationId": "get_resource",
         "parameters": [

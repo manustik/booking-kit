@@ -130,6 +130,7 @@ fn event_kind_to_str(kind: EventKind) -> &'static str {
         EventKind::BookingCancelled => "booking.cancelled",
         EventKind::BookingCompleted => "booking.completed",
         EventKind::BookingNoShow => "booking.no_show",
+        EventKind::BookingRescheduled => "booking.rescheduled",
     }
 }
 
@@ -142,6 +143,7 @@ fn event_kind_from_str(value: &str) -> Result<EventKind, StoreError> {
         "booking.cancelled" => Ok(EventKind::BookingCancelled),
         "booking.completed" => Ok(EventKind::BookingCompleted),
         "booking.no_show" => Ok(EventKind::BookingNoShow),
+        "booking.rescheduled" => Ok(EventKind::BookingRescheduled),
         other => Err(backend(format!("invalid event kind in store: {other}"))),
     }
 }
@@ -319,15 +321,24 @@ async fn load_allocations(
     tenant: TenantId,
     owner_column: &'static str,
     owner_id: Uuid,
+    prefer_active: bool,
 ) -> Result<Vec<Allocation>, StoreError> {
+    // For bookings, active rows are the current allocations (rescheduling deactivates old rows);
+    // if there are no active rows (cancelled booking) fall back to the historical rows.
+    let active_filter = if prefer_active {
+        "AND (a.active OR NOT EXISTS (SELECT 1 FROM resource_allocations a2 \
+             WHERE a2.tenant_id = a.tenant_id AND a2.booking_id = a.booking_id AND a2.active)) "
+    } else {
+        ""
+    };
     let sql = format!(
-        "SELECT resource_id, MIN(starts_at) AS starts_at, MAX(ends_at) AS ends_at, \
-                MIN(lower(blocked)) AS blocked_start, MAX(upper(blocked)) AS blocked_end, \
+        "SELECT a.resource_id, MIN(a.starts_at) AS starts_at, MAX(a.ends_at) AS ends_at, \
+                MIN(lower(a.blocked)) AS blocked_start, MAX(upper(a.blocked)) AS blocked_end, \
                 COUNT(*)::int AS units \
-         FROM resource_allocations \
-         WHERE tenant_id = $1 AND {owner_column} = $2 \
-         GROUP BY allocation_index, resource_id \
-         ORDER BY allocation_index"
+         FROM resource_allocations a \
+         WHERE a.tenant_id = $1 AND a.{owner_column} = $2 {active_filter}\
+         GROUP BY a.allocation_index, a.resource_id \
+         ORDER BY a.allocation_index"
     );
     let rows = sqlx::query(&sql)
         .bind(tenant.as_uuid())
@@ -879,7 +890,8 @@ impl StoreTx for PgTx {
             return Ok(None);
         };
         let mut hold = hold_from_row(&row)?;
-        hold.allocations = load_allocations(&mut *conn, tenant, "hold_id", id.as_uuid()).await?;
+        hold.allocations =
+            load_allocations(&mut *conn, tenant, "hold_id", id.as_uuid(), false).await?;
         Ok(Some(hold))
     }
 
@@ -979,7 +991,7 @@ impl StoreTx for PgTx {
         };
         let mut booking = booking_from_row(&row)?;
         booking.allocations =
-            load_allocations(&mut *conn, tenant, "booking_id", id.as_uuid()).await?;
+            load_allocations(&mut *conn, tenant, "booking_id", id.as_uuid(), true).await?;
         Ok(Some(booking))
     }
 
@@ -1038,8 +1050,14 @@ impl StoreTx for PgTx {
         for row in &rows {
             let mut booking = booking_from_row(row)?;
             let id = booking.id;
-            booking.allocations =
-                load_allocations(&mut *conn, filter.tenant_id, "booking_id", id.as_uuid()).await?;
+            booking.allocations = load_allocations(
+                &mut *conn,
+                filter.tenant_id,
+                "booking_id",
+                id.as_uuid(),
+                true,
+            )
+            .await?;
             bookings.push(booking);
         }
         Ok(bookings)
@@ -1111,6 +1129,44 @@ impl StoreTx for PgTx {
             .execute(&mut *conn)
             .await
             .map_err(db_err)?;
+        }
+        Ok(())
+    }
+
+    async fn deactivate_booking_allocations(
+        &mut self,
+        tenant: TenantId,
+        booking_id: BookingId,
+    ) -> Result<(), StoreError> {
+        let conn = self.conn()?;
+        sqlx::query(
+            "UPDATE resource_allocations SET active = false \
+             WHERE tenant_id = $1 AND booking_id = $2 AND active",
+        )
+        .bind(tenant.as_uuid())
+        .bind(booking_id.as_uuid())
+        .execute(conn)
+        .await
+        .map_err(db_err)?;
+        Ok(())
+    }
+
+    async fn update_booking_reschedule(
+        &mut self,
+        tenant: TenantId,
+        booking: &Booking,
+    ) -> Result<(), StoreError> {
+        let conn = self.conn()?;
+        let result =
+            sqlx::query("UPDATE bookings SET updated_at = $1 WHERE id = $2 AND tenant_id = $3")
+                .bind(ts_to_dt(booking.updated_at)?)
+                .bind(booking.id.as_uuid())
+                .bind(tenant.as_uuid())
+                .execute(conn)
+                .await
+                .map_err(db_err)?;
+        if result.rows_affected() != 1 {
+            return Err(backend("booking to update does not exist"));
         }
         Ok(())
     }

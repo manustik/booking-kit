@@ -148,6 +148,9 @@ create index allocations_resource_blocked_idx
 - **Rows are grouped back into allocations by `allocation_index`.** A request with `units = k`
   materializes `k` rows that share `(hold_id | booking_id, allocation_index)`. Reads aggregate
   them back into one `Allocation { units: k }` (`GROUP BY allocation_index, resource_id`).
+- **Rescheduling deactivates old rows and inserts new ones** in the same transaction. Reads of a
+  booking prefer active rows; if none are active (cancelled booking) they fall back to all rows so
+  historical allocations remain visible. `booking_id` + inactive rows stay for history.
 - **Blocked is stored, not generated.** Buffers are snapshotted at write time, so policy changes
   never rewrite history.
 - **Holds are rows too.** A hold owns allocation rows (`hold_id`), so confirming a hold is an
@@ -266,12 +269,13 @@ after loading overlapping active allocations, the service builds per-resource us
 time (sweep-line over interval endpoints) and picks the lowest free indexes deterministically. For
 `N = 1` it is trivially index 0 and the exclusion constraint alone decides the race.
 
-## 5. Fallback without `btree_gist`
+## 5. `btree_gist` requirement
 
-If the extension is unavailable, the `EXCLUDE` constraint is omitted and correctness rests on the
-resource row locks (`FOR UPDATE`, sorted) in §3.1 plus the single-writer model. Losing the DB
-backstop is a downgrade: log a warning at migration time and document it in the deployment guide.
-Do not run without row locks in that mode.
+The migration always runs `CREATE EXTENSION IF NOT EXISTS btree_gist`; the current implementation
+has no fallback mode without the exclusion constraint. Pre-install the extension in `public` (or
+allow the migration role to install it) before starting the store. Correctness would still rely
+on the resource row locks (`FOR UPDATE`, sorted) in §3.1 plus the single-writer model if the
+constraint were removed, but that is not a supported configuration.
 
 ## 6. Outbox events
 

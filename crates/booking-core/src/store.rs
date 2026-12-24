@@ -167,6 +167,23 @@ pub trait StoreTx: Send {
         release_allocations: bool,
     ) -> Result<(), StoreError>;
 
+    /// Deactivates every active allocation row owned by the booking. Used by rescheduling before
+    /// the new allocations are inserted; the surrounding transaction keeps the swap atomic.
+    async fn deactivate_booking_allocations(
+        &mut self,
+        tenant: TenantId,
+        booking_id: BookingId,
+    ) -> Result<(), StoreError>;
+
+    /// Persists the result of a reschedule: updates `updated_at` and, for stores that embed
+    /// allocations in the booking record, replaces them with `booking.allocations`. SQL stores
+    /// derive allocations from the allocation rows and only update `updated_at`.
+    async fn update_booking_reschedule(
+        &mut self,
+        tenant: TenantId,
+        booking: &Booking,
+    ) -> Result<(), StoreError>;
+
     // ----- outbox --------------------------------------------------------------------
     async fn append_events(&mut self, events: &[NewEvent]) -> Result<(), StoreError>;
     async fn list_events(

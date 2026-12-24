@@ -37,6 +37,12 @@ enum Command {
         #[command(subcommand)]
         command: ApiKeyCommand,
     },
+    /// Maintenance: purge expired holds, expired idempotency keys and optionally old outbox events.
+    Sweep {
+        /// Delete outbox events older than this many days (omit to keep the whole feed).
+        #[arg(long)]
+        outbox_retention_days: Option<u64>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -84,6 +90,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 created.id, created.tenant_id
             );
             println!("token (shown once, store it securely): {}", created.key);
+        }
+        Command::Sweep {
+            outbox_retention_days,
+        } => {
+            let report = backend
+                .sweep(SystemClock.now(), outbox_retention_days)
+                .await?;
+            println!(
+                "sweep complete: idempotency_keys_deleted={} outbox_events_deleted={}",
+                report.idempotency_keys_deleted, report.outbox_events_deleted
+            );
         }
     }
     Ok(())
