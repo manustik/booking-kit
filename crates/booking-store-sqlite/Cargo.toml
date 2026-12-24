@@ -1,0 +1,24 @@
+[package]
+name = "booking-store-sqlite"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "SQLite store for booking-core (single-node deployments, WAL, serialized writers)"
+publish = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+booking-core.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
+
+[dev-dependencies]
+booking-conformance.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

@@ -9,6 +9,31 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-24
+
+Durable stores: SQLite and PostgreSQL, both passing the full shared conformance suite.
+
+### Added
+
+- `booking-store-sqlite`: embedded migrations (`0001_init.sql`, STRICT tables), WAL mode,
+  `BEGIN IMMEDIATE` serialized write transactions, `PRAGMA foreign_keys`, lazy expiry, events,
+  filtered/paginated bookings, conformance test with temporary databases.
+- `booking-store-postgres`: embedded migrations (`btree_gist`, `EXCLUDE USING gist` over
+  materialized unit rows, `allocation_index` grouping), `FOR UPDATE` resource row locks sorted by
+  id, lazy expiry, outbox events, filtered/paginated bookings, `tls-rustls-ring`, schema-isolated
+  conformance test driven by `TEST_DATABASE_URL`.
+- CI job `postgres` with a PostgreSQL service container running the conformance suite.
+- `allocation_index` in the PostgreSQL schema and the SQLite schema to reconstruct allocations
+  with `units > 1` from per-unit rows.
+
+### Changed
+
+- `booking-core`: the service now inserts the owning hold/booking row before its allocation rows
+  (required by foreign keys in SQL stores); no public API change.
+- Workspace version bumped to 0.2.0.
+- Roadmap: hardening items (proptest, fuzz, benchmarks) moved from v0.2.0 to later non-blocking
+  tasks.
+
 ## [0.1.0] - 2026-12-24
 
 Initial public release of the pure core and the reference in-memory store.
@@ -42,5 +67,6 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/manustik/booking-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/manustik/booking-kit/releases/tag/v0.1.0

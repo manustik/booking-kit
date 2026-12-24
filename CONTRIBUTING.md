@@ -67,11 +67,19 @@ Useful commands:
 
 ```sh
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-cargo test -p booking-store-memory --test conformance
-cargo doc --no-deps --workspace --open
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+cargo test -p booking-store-memory -p booking-store-sqlite --locked
+cargo doc --no-deps --workspace --locked --open
+
+# PostgreSQL conformance (requires a disposable database, e.g. via Docker; CI provides one):
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
+  cargo test -p booking-store-postgres --locked
 ```
+
+The PostgreSQL test creates one isolated schema per store instance and never touches existing
+tables. Without `TEST_DATABASE_URL` the test is skipped locally (the `postgres` CI job always runs
+it). The `booking-store-postgres` crate needs PostgreSQL 15+ with the `btree_gist` extension.
 
 ## Workflow
 

@@ -64,22 +64,22 @@ atomicity, events, pagination, parallel no-overbooking race).
 **Definition of done:** `cargo test --workspace`, `clippy -D warnings`, `fmt --check` green on
 Linux/macOS/Windows; docs build without warnings; crates publishable.
 
-### v0.2.0 — Durable stores
+### v0.2.0 — Durable stores — **implemented**
 
-**Deliverables**
+Delivered:
 
-- `booking-store-sqlite` (BEGIN IMMEDIATE, WAL, lazy purge).
-- `booking-store-postgres` (migrations, resource row locks, `EXCLUDE` constraint, lazy purge,
-  outbox).
-- Conformance suite runs against all three stores.
-- Race tests: N parallel tasks, one last unit → exactly one success (SQLite and Postgres).
-- `proptest` for sweep/peak-usage math and civil-time edge cases; `cargo fuzz` targets for schedule
-  and API-payload parsing (can live behind a `fuzz/` directory).
-- Criterion micro-benchmarks: slot search on a 1-resource / 1-year range and peak usage with 10k
-  allocations.
+- `booking-store-sqlite`: WAL, `BEGIN IMMEDIATE` write transactions, embedded migrations,
+  STRICT tables, lazy expiration, conformance test.
+- `booking-store-postgres`: embedded migrations (btree_gist + `EXCLUDE USING gist` over
+  materialized unit rows), resource row locks sorted by id, lazy expiration, schema-isolated
+  conformance test (`TEST_DATABASE_URL`), `tls-rustls-ring` for managed Postgres.
+- `booking-core` inserts the owning hold/booking before its allocation rows (FK ordering).
+- CI job `postgres` (PostgreSQL service container) in addition to `ci` and `msrv`.
+- Additional quality items originally listed here (proptest coverage of sweep/DST math, cargo-fuzz
+  targets, Criterion benchmarks) move to v0.2.x/v0.4 as non-blocking hardening tasks.
 
-**Definition of done:** all stores pass the conformance suite in CI (Postgres service container,
-SQLite in-process); MSRV job green.
+**Definition of done:** all three stores pass the same conformance suite (`memory` and `sqlite` in
+the main `ci` job, `postgres` in its own job); `msrv` job green.
 
 ### v0.3.0 — `bookingd` reference server
 
@@ -155,11 +155,13 @@ is a real automation pain; not part of the Rust kernel.
   check` (license allow-list, bans, registry sources).
 - **Repository rules on `main`:** pull request required, required check `ci`, linear history (no
   merge commits), conversation resolution required, no force pushes, no branch deletion.
-- **CI (`.github/workflows/ci.yml`):** two required jobs:
+- **CI (`.github/workflows/ci.yml`):** three required jobs:
   - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
     warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
     `RUSTDOCFLAGS=-D warnings`;
-  - `msrv` on **1.89.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`).
+  - `msrv` on **1.89.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
+  - `postgres` on **1.100.1** with a PostgreSQL 17 service container: runs the conformance suite
+    against `booking-store-postgres` using `TEST_DATABASE_URL`.
   Minimal `contents: read` permissions and per-ref concurrency cancellation. No
   `rust-toolchain.toml` is committed so each contributor uses their host's default toolchain;
   canonical pinning lives in CI.
