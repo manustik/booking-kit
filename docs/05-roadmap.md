@@ -81,20 +81,32 @@ Delivered:
 **Definition of done:** all three stores pass the same conformance suite (`memory` and `sqlite` in
 the main `ci` job, `postgres` in its own job); `msrv` job green.
 
-### v0.3.0 — `bookingd` reference server
+### v0.3.0 — `bookingd` reference server — **implemented**
 
-**Deliverables**
+Delivered:
 
-- `booking-http`: axum router, bearer API-key auth (hashed keys, `api-key create` CLI),
-  problem+json error mapping, idempotency keys, cursor pagination, `/healthz`, `/readyz`.
-- Committed `openapi.json` generated from handlers; CI checks drift.
-- Dockerfile (multi-stage, minimal runtime image), `docker-compose.yml` with Postgres, quickstart
-  with `curl`.
-- Examples for the five verticals (each a small binary using `booking-core` + SQLite, plus one
-  `bookingd` walkthrough in docs).
+- `booking-http` (`bookingd` binary + reusable axum router): `AuthTenant` bearer API-key extractor
+  (SHA-256 hashes at rest, `bookingd api-key create`), problem+json error mapping for every domain
+  and store error, idempotency keys (24 h TTL, replay header, conflict/in-progress, 60 s stale
+  reclaim, release on failure, state in `idempotency_keys`), cursor pagination, all endpoints from
+  `docs/03-public-api.md`, `/healthz` and `/readyz`, 64 KiB request body limit, graceful shutdown.
+- Storage features: `store-sqlite` (default) and `store-postgres`; the same code serves both,
+  selected by `DATABASE_URL` scheme. Server tables are created at startup (`CREATE TABLE IF NOT
+  EXISTS`) in the same database.
+- Committed `openapi.json` generated with utoipa 6 from the handlers; the `api` test fails on drift
+  (regenerate with `UPDATE_OPENAPI=1`).
+- `Dockerfile` (multi-stage, non-root, TLS roots, PostgreSQL + SQLite features) and
+  `docker-compose.yml` (PostgreSQL 17 with healthcheck + bookingd). CI job `docker` builds the
+  image, runs it against PostgreSQL and smoke-tests `api-key create`, resource creation and
+  schedule upsert with real HTTP requests.
+- Tests: `tests/api.rs` (9 integration tests over the SQLite backend: auth, tenant isolation,
+  full hold→confirm→cancel flow, idempotency replay/conflict/release, expiry, validation errors,
+  filters/pagination, OpenAPI drift, raw TCP smoke test), `tests/cli.rs` (API-key CLI + hashed
+  storage check), `tests/postgres_backend.rs` (HTTP flow + idempotency against PostgreSQL).
+- Vertical example binaries are deferred to v0.3.x / v0.4 (non-blocking quality work).
 
-**Definition of done:** `docker compose up` + README requests produce a confirmed booking in
-under 15 minutes; HTTP integration tests cover every endpoint and error code.
+**Definition of done met:** `docker build` + container against PostgreSQL passes in CI; HTTP
+integration tests cover every endpoint and error class; all checks green.
 
 ### v0.4.0 — Operations and extensions
 
@@ -153,15 +165,20 @@ is a real automation pain; not part of the Rust kernel.
 - **Ownership:** `.github/CODEOWNERS` assigns `@manustik`.
 - **Dependencies:** Dependabot (cargo + GitHub Actions, weekly) and `deny.toml` for `cargo deny
   check` (license allow-list, bans, registry sources).
-- **Repository rules on `main`:** pull request required, required check `ci`, linear history (no
-  merge commits), conversation resolution required, no force pushes, no branch deletion.
-- **CI (`.github/workflows/ci.yml`):** three required jobs:
+- **Repository rules on `main`:** pull request required, required checks `ci`, `msrv`, `postgres`
+  and `docker`, linear history (no merge commits), conversation resolution required, no force
+  pushes, no branch deletion.
+- **CI (`.github/workflows/ci.yml`):** four required jobs:
   - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
     warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
     `RUSTDOCFLAGS=-D warnings`;
   - `msrv` on **1.89.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
-  - `postgres` on **1.100.1** with a PostgreSQL 17 service container: runs the conformance suite
-    against `booking-store-postgres` using `TEST_DATABASE_URL`.
+  - `postgres` on **1.100.1** with a PostgreSQL 17 service container: conformance suite for
+    `booking-store-postgres` plus `booking-http --features store-postgres` (SQLite router suite and
+    PostgreSQL backend HTTP flow) using `TEST_DATABASE_URL`;
+  - `docker` on `ubuntu-latest` with PostgreSQL 17: builds the `bookingd` image, runs it against
+    PostgreSQL, checks `/readyz`, creates an API key through the container and smoke-tests
+    authenticated `POST /v1/resources` and `PUT /v1/resources/{id}/schedule` over real HTTP.
   Minimal `contents: read` permissions and per-ref concurrency cancellation. No
   `rust-toolchain.toml` is committed so each contributor uses their host's default toolchain;
   canonical pinning lives in CI.

@@ -1,0 +1,44 @@
+[package]
+name = "booking-http"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Reference HTTP server (bookingd) and axum router for booking-core"
+publish = true
+
+[[bin]]
+name = "bookingd"
+path = "src/main.rs"
+
+[features]
+default = ["store-sqlite"]
+store-sqlite = ["dep:booking-store-sqlite", "sqlx/sqlite"]
+store-postgres = ["dep:booking-store-postgres", "sqlx/postgres"]
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+booking-core.workspace = true
+booking-store-postgres = { workspace = true, optional = true }
+booking-store-sqlite = { workspace = true, optional = true }
+clap.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "chrono", "uuid"] }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+tempfile.workspace = true
+tower.workspace = true

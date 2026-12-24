@@ -318,7 +318,10 @@ copied by the product).
 
 ## 7. HTTP-layer tables (`bookingd` only)
 
-These tables are only created by `bookingd`; pure library embedders do not need them.
+These tables are created by `bookingd` at startup with `CREATE TABLE IF NOT EXISTS` (in both SQLite
+and PostgreSQL), not by the core store migrations; pure library embedders do not need them. The
+SQLite variants store UUIDs as `TEXT`, timestamps as `INTEGER` microseconds (`*_us`), hashes as
+`BLOB` and responses as `TEXT`; `response_body` is `text` in both backends.
 
 ```sql
 create table api_keys (

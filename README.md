@@ -5,9 +5,9 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.2.0 implemented: `booking-core`, `booking-store-memory`,
-> `booking-store-sqlite`, `booking-store-postgres` and the shared `booking-conformance` suite.
-> The `bookingd` HTTP server is the next milestone (see
+> Status: **early development** — v0.3.0 implemented: `booking-core`, the three stores
+> (memory, SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd`
+> reference HTTP server (`booking-http`). Next: hardening, benchmarks and vertical examples (see
 > [`docs/05-roadmap.md`](docs/05-roadmap.md)).
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
@@ -30,7 +30,8 @@ for a time interval*.
 - Outbox events for downstream automations (reminders, notifications, webhooks)
 - Stores: in-memory (reference), SQLite (single binary, WAL, serialized writers), PostgreSQL
   (production: row locks + `EXCLUDE USING gist` against overbooking)
-- Optional reference HTTP server `bookingd` (planned): OpenAPI, API keys, idempotent mutations
+- Reference HTTP server `bookingd` (`booking-http`): axum, OpenAPI, bearer API keys, idempotent
+  mutations, problem+json errors, Docker image + Compose file
 
 ## What it is not
 
@@ -42,12 +43,12 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.2.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.2.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.2.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.2.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.2.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server: axum, OpenAPI, API keys, idempotency. | planned (v0.3) |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.3.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.3.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v0.3.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.3.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.3.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, Docker image. | v0.3.0 |
 
 ## Quick look (library)
 
@@ -96,17 +97,55 @@ Both stores run the embedded migrations on connect and pass the full `booking-co
 (including the parallel no-overbooking race). See
 [`docs/04-postgres-schema.md`](docs/04-postgres-schema.md) for schema, locking and SQLite notes.
 
+## HTTP server (`bookingd`)
+
+The reference server wraps the same service layer behind an OpenAPI 3.1 HTTP API with bearer API
+keys (only their SHA-256 hash is stored), `application/problem+json` errors, cursor pagination and
+`Idempotency-Key` support for holds, confirmations, direct bookings and cancellations.
+
+### Docker Compose (PostgreSQL)
+
+```sh
+docker compose up -d --build
+docker compose run --rm bookingd api-key create \
+  --tenant 00000000-0000-0000-0000-000000000001 --label local
+# Copy the printed token (shown once) and use it as $TOKEN:
+curl -s http://127.0.0.1:8080/readyz
+curl -s -X POST http://127.0.0.1:8080/v1/resources \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"kind":"staff","name":"Ana"}'
+```
+
+### Single binary (SQLite, default feature)
+
+```sh
+cargo run -p booking-http -- api-key create --database booking.sqlite \
+  --tenant 00000000-0000-4000-8000-000000000001
+cargo run -p booking-http -- serve --database booking.sqlite --bind 127.0.0.1:8080
+```
+
+The full contract lives in [`openapi.json`](openapi.json), generated from the handlers with utoipa;
+a test fails if the committed file drifts. Cargo features: `store-sqlite` (default) and
+`store-postgres` (accepts `postgres://` URLs; build the Docker image already enables it).
+
 ## Verify locally
 
 ```sh
-cargo test --workspace
+cargo test --workspace --locked
+cargo test -p booking-http --locked
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
 
-# PostgreSQL conformance (optional locally; always runs in CI):
+# Contract check / regeneration:
+cargo test -p booking-http --test api openapi_document_matches_committed_contract
+# UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract
+
+# PostgreSQL conformance + HTTP backend (optional locally; always runs in CI):
 TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
   cargo test -p booking-store-postgres --locked
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
+  cargo test -p booking-http --features store-postgres --locked
 ```
 
 ## Design docs
@@ -133,8 +172,8 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public security issues.
 - [CHANGELOG.md](CHANGELOG.md) — release notes (Keep a Changelog).
-- `main` is protected: PR required, `ci` check required, linear history, no force pushes or
-  deletions. Dependencies are bumped weekly by Dependabot.
+- `main` is protected: PR required, required checks `ci`, `msrv`, `postgres` and `docker`, linear
+  history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot.
 
 ## License
 

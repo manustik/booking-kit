@@ -17,9 +17,19 @@ pub const MAX_KIND_BYTES: usize = 32;
 
 /// Free-form lowercase slug (`room`, `table`, `staff`, `court`, ...).
 /// The kernel only uses it for filtering; it never branches on its value.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 #[serde(transparent)]
 pub struct ResourceKind(String);
+
+impl<'de> Deserialize<'de> for ResourceKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let raw = String::deserialize(deserializer)?;
+        Self::new(raw).map_err(serde::de::Error::custom)
+    }
+}
 
 impl ResourceKind {
     /// Creates and validates a resource kind slug.
@@ -61,17 +71,24 @@ impl AsRef<str> for ResourceKind {
     }
 }
 
+fn default_capacity() -> NonZeroU32 {
+    NonZeroU32::MIN
+}
+
 /// Capacity and timing rules attached to a resource.
 ///
-/// In JSON, durations are integer milliseconds and use the `_ms` suffix.
+/// In JSON, durations are integer milliseconds and use the `_ms` suffix. Omitted fields take
+/// their defaults (`capacity = 1`, zero buffers, no duration/advance bounds); explicit values are
+/// always validated and never clamped.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResourcePolicy {
+    #[serde(default = "default_capacity")]
     pub capacity: NonZeroU32,
 
-    #[serde(rename = "buffer_before_ms", with = "serde_util::duration_ms")]
+    #[serde(default, rename = "buffer_before_ms", with = "serde_util::duration_ms")]
     pub buffer_before: Duration,
 
-    #[serde(rename = "buffer_after_ms", with = "serde_util::duration_ms")]
+    #[serde(default, rename = "buffer_after_ms", with = "serde_util::duration_ms")]
     pub buffer_after: Duration,
 
     #[serde(

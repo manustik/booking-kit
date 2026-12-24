@@ -167,6 +167,11 @@ impl<S: Store> BookingService<S> {
         &self.config
     }
 
+    /// Current instant according to the injected clock.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
     // ----- resources -----------------------------------------------------------------
 
     pub async fn create_resource(&self, cmd: CreateResource) -> Result<Resource, Error> {
