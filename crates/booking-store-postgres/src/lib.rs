@@ -554,8 +554,6 @@ impl StoreTx for PgTx {
         let rows = sqlx::query(&sql)
             .bind(filter.tenant_id.as_uuid())
             .bind(kind)
-            .bind(kind)
-            .bind(filter.active)
             .bind(filter.active)
             .fetch_all(&mut *conn)
             .await
