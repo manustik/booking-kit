@@ -1,0 +1,24 @@
+[package]
+name = "booking-store-postgres"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "PostgreSQL store for booking-core with DB-enforced anti-overbooking"
+publish = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+booking-core.workspace = true
+jiff.workspace = true
+serde_json.workspace = true
+sqlx = { workspace = true, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "tls-rustls-ring"] }
+uuid.workspace = true
+
+[dev-dependencies]
+booking-conformance.workspace = true
+tokio.workspace = true

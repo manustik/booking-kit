@@ -474,9 +474,9 @@ impl<S: Store> BookingService<S> {
             confirmed_booking_id: None,
             metadata: cmd.metadata.clone(),
         };
+        tx.insert_hold(&hold).await?;
         tx.insert_allocations(tenant, AllocationOwner::Hold(hold.id), &hold.allocations)
             .await?;
-        tx.insert_hold(&hold).await?;
         tx.append_events(&[new_event(
             tenant,
             EventKind::HoldCreated,
@@ -674,13 +674,13 @@ impl<S: Store> BookingService<S> {
             cancel_reason: None,
             metadata: cmd.metadata.clone(),
         };
+        tx.insert_booking(&booking).await?;
         tx.insert_allocations(
             tenant,
             AllocationOwner::Booking(booking.id),
             &booking.allocations,
         )
         .await?;
-        tx.insert_booking(&booking).await?;
         tx.append_events(&[new_event(
             tenant,
             EventKind::BookingCreated,

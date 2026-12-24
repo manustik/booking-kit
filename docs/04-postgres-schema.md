@@ -118,6 +118,7 @@ create table resource_allocations (
   id          bigint generated always as identity primary key,
   tenant_id   uuid not null,
   resource_id uuid not null references resources(id),
+  allocation_index integer not null default 0 check (allocation_index >= 0),
   unit_index  integer not null check (unit_index >= 0),
   hold_id     uuid references holds(id) on delete cascade,
   booking_id  uuid references bookings(id) on delete cascade,
@@ -144,7 +145,10 @@ create index allocations_resource_blocked_idx
   *impossible at the database level*, including capacities > 1 (they simply use more `unit_index`
   values) and including the `blocked` buffers. The application still checks first for good errors;
   the constraint is the backstop no code path can bypass.
-- **`blocked` is stored, not generated.** Buffers are snapshotted at write time, so policy changes
+- **Rows are grouped back into allocations by `allocation_index`.** A request with `units = k`
+  materializes `k` rows that share `(hold_id | booking_id, allocation_index)`. Reads aggregate
+  them back into one `Allocation { units: k }` (`GROUP BY allocation_index, resource_id`).
+- **Blocked is stored, not generated.** Buffers are snapshotted at write time, so policy changes
   never rewrite history.
 - **Holds are rows too.** A hold owns allocation rows (`hold_id`), so confirming a hold is an
   in-place owner swap (`hold_id → booking_id`) with no capacity gap and no re-check.
@@ -367,7 +371,10 @@ and updates the row in the same transaction as the mutation whenever possible.
   with an index on `(resource_id, blocked_start_us, blocked_end_us) where active = 1`.
 - Ranges are half-open everywhere: overlap test is
   `blocked_start_us < :end AND blocked_end_us > :start`.
-- The same transactions from §3 apply verbatim; only the SQL dialect changes. Lazy purge is still
-  the first statement of each write transaction.
-- The conformance test suite (`booking-conformance`) runs against both SQLite and Postgres and
-  includes the DST cases and the parallel-booking race test.
+- V1 schema lives in `crates/booking-store-sqlite/migrations/0001_init.sql` (embedded via
+  `sqlx::migrate!`); STRICT tables and CHECK constraints mirror the Rust validation. Rows are
+  grouped into allocations with `allocation_index` (same as PostgreSQL).
+- The conformance test suite (`booking-conformance`) runs against memory, SQLite and PostgreSQL
+  and includes the DST cases and the parallel-booking race test.
+- PostgreSQL tests use an isolated schema per store instance (`TEST_DATABASE_URL`); `btree_gist`
+  is installed once in `public` by the test harness and the CI service container.

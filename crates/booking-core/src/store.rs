@@ -112,6 +112,8 @@ pub trait StoreTx: Send {
     ) -> Result<Vec<AllocationRow>, StoreError>;
 
     /// Inserts the allocation rows of a hold or booking.
+    ///
+    /// The owning hold/booking row has already been inserted in the same transaction.
     async fn insert_allocations(
         &mut self,
         tenant: TenantId,

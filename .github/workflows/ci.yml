@@ -59,3 +59,36 @@ jobs:
 
       - name: tests on MSRV
         run: cargo test --workspace --locked
+
+  postgres:
+    name: postgres
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: booking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d booking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/booking_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: postgres
+
+      - name: PostgreSQL conformance tests
+        run: cargo test -p booking-store-postgres --locked

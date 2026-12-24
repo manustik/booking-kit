@@ -5,9 +5,10 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.1.0 implemented: `booking-core`, `booking-store-memory` and
-> the shared `booking-conformance` suite. SQLite/PostgreSQL stores and the `bookingd` HTTP server
-> are the next milestones (see [`docs/05-roadmap.md`](docs/05-roadmap.md)).
+> Status: **early development** — v0.2.0 implemented: `booking-core`, `booking-store-memory`,
+> `booking-store-sqlite`, `booking-store-postgres` and the shared `booking-conformance` suite.
+> The `bookingd` HTTP server is the next milestone (see
+> [`docs/05-roadmap.md`](docs/05-roadmap.md)).
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
 repetitive part of every booking product: deciding **when a resource is free**, **holding it while
@@ -27,7 +28,8 @@ for a time interval*.
 - Bookings with a small state machine (`confirmed` → `completed` / `no_show` / `cancelled`)
 - Atomic, race-free writes: no overbooking
 - Outbox events for downstream automations (reminders, notifications, webhooks)
-- Stores: in-memory (implemented), SQLite and PostgreSQL (planned)
+- Stores: in-memory (reference), SQLite (single binary, WAL, serialized writers), PostgreSQL
+  (production: row locks + `EXCLUDE USING gist` against overbooking)
 - Optional reference HTTP server `bookingd` (planned): OpenAPI, API keys, idempotent mutations
 
 ## What it is not
@@ -40,11 +42,11 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.1.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.1.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.1.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments. | planned (v0.2) |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking. | planned (v0.2) |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.2.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.2.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v0.2.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.2.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.2.0 |
 | `booking-http` (`bookingd`) | Reference HTTP server: axum, OpenAPI, API keys, idempotency. | planned (v0.3) |
 
 ## Quick look (library)
@@ -78,13 +80,33 @@ The complete flow (schedule → slots → hold → confirm → cancel) lives in
 [`crates/booking-conformance`](crates/booking-conformance/src/lib.rs), which doubles as executable
 documentation of the public API.
 
+## Durable stores
+
+```rust,ignore
+// Embedded SQLite (single binary; WAL + BEGIN IMMEDIATE writers, embedded migrations)
+let store = booking_store_sqlite::SqliteStore::connect("booking.sqlite").await?;
+let service = BookingService::new(store, Arc::new(SystemClock), ServiceConfig::default());
+
+// PostgreSQL 15+ with btree_gist (row locks per resource + exclusion constraint per unit)
+let store = booking_store_postgres::PostgresStore::connect("postgres://user:pass@host/db").await?;
+let service = BookingService::new(store, Arc::new(SystemClock), ServiceConfig::default());
+```
+
+Both stores run the embedded migrations on connect and pass the full `booking-conformance` suite
+(including the parallel no-overbooking race). See
+[`docs/04-postgres-schema.md`](docs/04-postgres-schema.md) for schema, locking and SQLite notes.
+
 ## Verify locally
 
 ```sh
 cargo test --workspace
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
-cargo doc --no-deps --workspace
+cargo doc --no-deps --workspace --locked
+
+# PostgreSQL conformance (optional locally; always runs in CI):
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
+  cargo test -p booking-store-postgres --locked
 ```
 
 ## Design docs
