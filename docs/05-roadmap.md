@@ -220,7 +220,14 @@ Delivered:
 Deferred beyond 1.0: docs site or mdBook, WebSocket/SSE dashboard, plugin crate layout,
 release-plz/cargo-release automation.
 
-### After v1.0 — Go companion (separate repo)
+### After v1.0 - Adoption and ecosystem
+
+- `demo/` reference product: static salon booking UI + zero-dependency Node launcher over
+  `bookingd` (slot search, 10-minute hold, confirm/release, cancel, bookings, outbox feed; headless
+  `--smoke` check in CI). Delivered.
+- Docs site (mdBook + GitHub Pages) and the Go companion below are the next adoption steps.
+
+### After v1.0 - Go companion (separate repo)
 
 A deliberately small Go project consuming `booking-kit` events: reminder scheduling, signed
 outbound webhooks with retries/backoff/DLQ, iCal feed export. Chosen for Go practice and because it

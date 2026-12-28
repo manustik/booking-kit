@@ -74,6 +74,7 @@ cargo test -p booking-examples --locked
 cargo run -p booking-examples -- all
 cargo test -p booking-http --locked
 cargo test -p booking-http --features store-postgres --no-run --locked
+cargo build -p booking-http --locked && node demo/run.mjs --smoke   # demo stack smoke test
 cargo doc --no-deps --workspace --locked --open
 cargo bench -p booking-core --bench core            # Criterion benchmarks (release build)
 cargo bench -p booking-core --bench core -- --quick # fast smoke run
@@ -133,7 +134,7 @@ CI jobs in `.github/workflows/ci.yml`:
 
 | Job | What it runs |
 |---|---|
-| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
+| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, the `demo/run.mjs --smoke` demo check, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
 | `msrv` | `cargo test --workspace --locked` on Rust 1.94.0. |
 | `conformance` | `cargo test --workspace --locked` on Ubuntu and Windows. |
 | `conformance (macos-latest)` | macOS test run, opt-in via **Run workflow** (`workflow_dispatch`) because GitHub-hosted macOS runners can queue for a long time. |
@@ -152,6 +153,7 @@ CI jobs in `.github/workflows/ci.yml`:
 | `crates/booking-conformance` | Shared test suite that every store must pass (not published). |
 | `crates/booking-http` | Reference HTTP server `bookingd` (axum router, OpenAPI, API-key auth, idempotency). |
 | `crates/booking-examples` | Runnable deterministic vertical examples (hotel, salon, restaurant, court, rental); not published. |
+| `demo/` | Reference product demo: static salon UI + zero-dependency Node launcher over `bookingd` (not published; see `demo/README.md`). |
 | `fuzz/` | cargo-fuzz workspace (excluded from the main workspace; nightly only). |
 | `docs/` | Design, API, operations and migration docs. Proposals that change architecture start here or in an issue. |
 
