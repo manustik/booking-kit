@@ -217,15 +217,17 @@ Delivered:
 - **Docs:** migration guide `docs/08-migration.md`, stable API docs, operations security and
   limits tables, vertical guide, updated README/roadmap/CHANGELOG.
 
-Deferred beyond 1.0: docs site or mdBook, WebSocket/SSE dashboard, plugin crate layout,
-release-plz/cargo-release automation.
+Delivered after 1.0 (see below): reference demo app and mdBook docs site. Still deferred:
+WebSocket/SSE dashboard, plugin crate layout, release-plz/cargo-release automation.
 
 ### After v1.0 - Adoption and ecosystem
 
 - `demo/` reference product: static salon booking UI + zero-dependency Node launcher over
   `bookingd` (slot search, 10-minute hold, confirm/release, cancel, bookings, outbox feed; headless
   `--smoke` check in CI). Delivered.
-- Docs site (mdBook + GitHub Pages) and the Go companion below are the next adoption steps.
+- Docs site: mdBook (`docs-site/`, mdBook 0.5.4) built and deployed to GitHub Pages by
+  `.github/workflows/docs.yml` at <https://manustik.github.io/booking-kit/>. Delivered.
+- Go companion below: next.
 
 ### After v1.0 - Go companion (separate repo)
 

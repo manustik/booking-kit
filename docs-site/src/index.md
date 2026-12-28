@@ -1,0 +1,85 @@
+# booking-kit
+
+**Headless, storage-agnostic booking kernel for any resource that can be reserved.**
+
+`booking-kit` is a set of Rust crates plus an optional HTTP server (`bookingd`) that solves the
+hard, repetitive part of every booking product: deciding **when a resource is free**, **holding it
+while the customer pays**, and **confirming the reservation without ever double-booking**, even
+under concurrency and in real-world time zones.
+
+It is deliberately general: a hotel room, a restaurant table, a hairdresser, a padel court, a
+meeting room or a rental car are all *a resource with a schedule and a capacity that can be
+reserved*.
+
+> **Version 1.0.0** — the public Rust API and the HTTP contract (`openapi.json` 1.0.0) are frozen
+> under semver. MSRV: Rust 1.94.
+
+## What it does
+
+- **Resources** with capacity pools, buffers, duration bounds and advance rules.
+- **Schedules** in IANA time zones plus per-date exceptions, with DST-correct resolution (23 h,
+  25 h and 30-minute DST shifts are tested and fuzzed).
+- **Availability**: `find_slots` for fixed-duration grids and batch `check_availability` for
+  arbitrary intervals (hotel stays, rentals...).
+- **Holds** with TTL for checkout flows, **bookings** with a small state machine (`confirmed` →
+  `completed` / `no_show` / `cancelled`) and atomic rescheduling.
+- **Race-free writes**: PostgreSQL row locks + `EXCLUDE USING gist`, SQLite `BEGIN IMMEDIATE`,
+  validated by a parallel conformance suite.
+- **Outbox events** (`hold.created`, `booking.created`, `booking.rescheduled`, ...) for
+  reminders, emails, webhooks and automations.
+- **HTTP server `bookingd`**: axum router, OpenAPI 3.1, hashed bearer API keys, idempotency keys,
+  problem+json errors, Prometheus metrics, Docker image.
+- **Extension points**: `QuoteProvider` opaque price snapshots, pluggable `IdGenerator`/`Clock`.
+
+It has **no built-in pricing rules, taxes, discounts, payments, emails, UI or channel sync**.
+Those are product concerns: plug a `QuoteProvider` for prices, consume the outbox for
+notifications, build your UI on the HTTP API.
+
+## Crates
+
+| Crate | Responsibility |
+|---|---|
+| [`booking-core`](https://docs.rs/booking-core) | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. |
+| [`booking-store-memory`](https://docs.rs/booking-store-memory) | In-memory reference store (tests, docs, examples). |
+| [`booking-store-sqlite`](https://docs.rs/booking-store-sqlite) | SQLite store for single-node deployments (embedded migrations, WAL). |
+| [`booking-store-postgres`](https://docs.rs/booking-store-postgres) | PostgreSQL store with DB-enforced anti-overbooking. |
+| [`booking-http`](https://docs.rs/booking-http) | Reference HTTP server `bookingd` and reusable axum router. |
+| `booking-conformance` (not published) | Shared conformance suite every store must pass. |
+| `booking-examples` (not published) | Runnable vertical examples: hotel, salon, restaurant, court, rental. |
+
+## Try it in a minute
+
+```sh
+# 1. Deterministic vertical examples on a temporary SQLite database
+cargo run -p booking-examples -- all
+
+# 2. Reference salon demo: static UI + real bookingd + temporary SQLite
+cargo build -p booking-http --locked
+node demo/run.mjs            # http://127.0.0.1:5173
+
+# 3. Library + SQLite quick look
+cargo add booking-core booking-store-sqlite tokio
+```
+
+The [`examples`](https://github.com/manustik/booking-kit/tree/main/crates/booking-examples) and
+[`demo`](https://github.com/manustik/booking-kit/tree/main/demo) folders show complete flows, and
+the [vertical examples guide](07-verticals.md) walks through the same kernel applied to five very
+different businesses.
+
+## Documentation
+
+- [Scope and non-goals](01-scope.md)
+- [Domain model](02-domain-model.md) — resources, schedules, half-open intervals, holds, events
+- [Public API (Rust + HTTP)](03-public-api.md)
+- [PostgreSQL schema](04-postgres-schema.md)
+- [Roadmap and governance](05-roadmap.md)
+- [Operations guide](06-operations.md) — backends, sweep, metrics, backups, security and input limits
+- [Vertical examples and adoption patterns](07-verticals.md)
+- [Migration guide: 0.x to 1.0](08-migration.md)
+
+## Links
+
+- Source, issues and discussions: <https://github.com/manustik/booking-kit>
+- Crates: <https://crates.io/crates/booking-core>
+- API reference: <https://docs.rs/booking-core>
+- License: Apache-2.0
