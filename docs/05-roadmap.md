@@ -253,11 +253,11 @@ is a real automation pain; not part of the Rust kernel.
 - **Ownership:** `.github/CODEOWNERS` assigns `@manustik`.
 - **Dependencies:** Dependabot (cargo + GitHub Actions, weekly) and `deny.toml` for `cargo deny
   check` (license allow-list, bans, registry sources).
-- **Repository rules on `main`:** pull request required, required checks `ci`, `msrv`, `postgres`
-  and `docker`, linear history (no merge commits), conversation resolution required, no force
-  pushes, no branch deletion.
-- **CI (`.github/workflows/ci.yml`):** four required jobs (`ci`, `msrv`, `postgres`, `docker`)
-  plus matrix and quality jobs:
+- **Repository rules on `main`:** pull request required, linear history (no merge commits),
+  conversation resolution required, no force pushes, no branch deletion, and required checks `ci`,
+  `msrv`, `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`,
+  `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz` and `docker`.
+- **CI (`.github/workflows/ci.yml`):** required jobs and opt-in macOS run:
   - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
     warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
     `RUSTDOCFLAGS=-D warnings`;
