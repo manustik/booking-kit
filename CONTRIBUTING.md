@@ -124,8 +124,10 @@ and corpora to `fuzz/corpus/<target>/` (both ignored by Git). See `fuzz/README.m
 4. Keep the diff focused; update tests, docs and `CHANGELOG.md` in the same PR.
 5. Open a Pull Request using the template and fill the checklist.
 
-`main` is protected: direct pushes are rejected. PRs need the `ci` check green, a linear history
-(squash or rebase, no merge commits) and resolved review threads.
+`main` is protected: direct pushes are rejected. PRs need every required check green (`ci`, `msrv`,
+`conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
+`postgres 16`, `cargo-deny`, `fuzz`, `docker`), a linear history (squash or rebase, no merge commits)
+and resolved review threads.
 
 CI jobs in `.github/workflows/ci.yml`:
 

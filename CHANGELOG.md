@@ -9,6 +9,14 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Changed
+
+- Added crates.io metadata (`homepage`, `documentation`, `keywords`, `categories`) to the five
+  published crates and crates.io/docs.rs/MSRV badges to the README (metadata takes effect on the
+  next publish; crates.io `1.0.0` stays as published).
+- Repository rules on `main` now require every CI job (`ci`, `msrv`, both `conformance` OS jobs,
+  `postgres` 15/16/17, `cargo-deny`, `fuzz`, `docker`); docs updated.
+
 ## [1.0.0] - 2026-12-28
 
 First stable release: the public Rust API and the HTTP contract (`openapi.json` 1.0.0) are frozen

@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 description = "Reference HTTP server (bookingd) and axum router for booking-core"
+homepage = "https://github.com/manustik/booking-kit"
+documentation = "https://docs.rs/booking-http"
+keywords = ["booking", "http", "axum", "openapi", "reservation"]
+categories = ["web-programming::http-server", "date-and-time"]
 publish = true
 
 [[bin]]

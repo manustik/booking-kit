@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 description.workspace = true
+homepage = "https://github.com/manustik/booking-kit"
+documentation = "https://docs.rs/booking-core"
+keywords = ["booking", "scheduling", "availability", "reservation", "calendar"]
+categories = ["date-and-time", "data-structures"]
 publish = true
 
 [lints]

@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 description = "In-memory reference store for booking-core (tests, docs, examples)"
+homepage = "https://github.com/manustik/booking-kit"
+documentation = "https://docs.rs/booking-store-memory"
+keywords = ["booking", "in-memory", "store", "testing", "reference"]
+categories = ["database", "development-tools::testing"]
 publish = true
 
 [lints]

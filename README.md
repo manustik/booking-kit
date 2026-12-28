@@ -3,6 +3,9 @@
 **Headless, storage-agnostic booking kernel for any resource that can be reserved.**
 
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/booking-core.svg)](https://crates.io/crates/booking-core)
+[![docs.rs](https://img.shields.io/docsrs/booking-core)](https://docs.rs/booking-core)
+[![MSRV](https://img.shields.io/badge/MSRV-1.94-blue.svg)](#workspace)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 > Status: **v1.0.0 — stable public API** — `booking-core`, the three stores (memory, SQLite,
@@ -211,8 +214,10 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public security issues.
 - [CHANGELOG.md](CHANGELOG.md) — release notes (Keep a Changelog).
-- `main` is protected: PR required, required checks `ci`, `msrv`, `postgres` and `docker`, linear
-  history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot.
+- `main` is protected: PR required, required checks `ci`, `msrv`, `conformance (ubuntu-latest)`,
+  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`
+  and `docker`, linear history, no force pushes or deletions. Dependencies are bumped weekly by
+  Dependabot.
 
 ## License
 

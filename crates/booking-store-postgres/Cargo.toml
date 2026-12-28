@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 readme.workspace = true
 description = "PostgreSQL store for booking-core with DB-enforced anti-overbooking"
+homepage = "https://github.com/manustik/booking-kit"
+documentation = "https://docs.rs/booking-store-postgres"
+keywords = ["booking", "postgresql", "postgres", "sqlx", "database"]
+categories = ["database", "date-and-time"]
 publish = true
 
 [lints]
