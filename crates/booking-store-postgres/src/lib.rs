@@ -83,12 +83,13 @@ fn text_to_json(text: &str) -> Result<Value, StoreError> {
     serde_json::from_str(text).map_err(|err| backend(format!("json decode error: {err}")))
 }
 
-fn hold_status_to_str(status: HoldStatus) -> &'static str {
+fn hold_status_to_str(status: HoldStatus) -> Result<&'static str, StoreError> {
     match status {
-        HoldStatus::Active => "active",
-        HoldStatus::Confirmed => "confirmed",
-        HoldStatus::Released => "released",
-        HoldStatus::Expired => "expired",
+        HoldStatus::Active => Ok("active"),
+        HoldStatus::Confirmed => Ok("confirmed"),
+        HoldStatus::Released => Ok("released"),
+        HoldStatus::Expired => Ok("expired"),
+        other => Err(backend(format!("unsupported hold status: {other:?}"))),
     }
 }
 
@@ -102,12 +103,13 @@ fn hold_status_from_str(value: &str) -> Result<HoldStatus, StoreError> {
     }
 }
 
-fn booking_status_to_str(status: BookingStatus) -> &'static str {
+fn booking_status_to_str(status: BookingStatus) -> Result<&'static str, StoreError> {
     match status {
-        BookingStatus::Confirmed => "confirmed",
-        BookingStatus::Cancelled => "cancelled",
-        BookingStatus::Completed => "completed",
-        BookingStatus::NoShow => "no_show",
+        BookingStatus::Confirmed => Ok("confirmed"),
+        BookingStatus::Cancelled => Ok("cancelled"),
+        BookingStatus::Completed => Ok("completed"),
+        BookingStatus::NoShow => Ok("no_show"),
+        other => Err(backend(format!("unsupported booking status: {other:?}"))),
     }
 }
 
@@ -121,16 +123,17 @@ fn booking_status_from_str(value: &str) -> Result<BookingStatus, StoreError> {
     }
 }
 
-fn event_kind_to_str(kind: EventKind) -> &'static str {
+fn event_kind_to_str(kind: EventKind) -> Result<&'static str, StoreError> {
     match kind {
-        EventKind::HoldCreated => "hold.created",
-        EventKind::HoldReleased => "hold.released",
-        EventKind::HoldConfirmed => "hold.confirmed",
-        EventKind::BookingCreated => "booking.created",
-        EventKind::BookingCancelled => "booking.cancelled",
-        EventKind::BookingCompleted => "booking.completed",
-        EventKind::BookingNoShow => "booking.no_show",
-        EventKind::BookingRescheduled => "booking.rescheduled",
+        EventKind::HoldCreated => Ok("hold.created"),
+        EventKind::HoldReleased => Ok("hold.released"),
+        EventKind::HoldConfirmed => Ok("hold.confirmed"),
+        EventKind::BookingCreated => Ok("booking.created"),
+        EventKind::BookingCancelled => Ok("booking.cancelled"),
+        EventKind::BookingCompleted => Ok("booking.completed"),
+        EventKind::BookingNoShow => Ok("booking.no_show"),
+        EventKind::BookingRescheduled => Ok("booking.rescheduled"),
+        other => Err(backend(format!("unsupported event kind: {other:?}"))),
     }
 }
 
@@ -367,7 +370,7 @@ async fn insert_booking_row(conn: &mut PgConnection, booking: &Booking) -> Resul
     )
     .bind(booking.id.as_uuid())
     .bind(booking.tenant_id.as_uuid())
-    .bind(booking_status_to_str(booking.status))
+    .bind(booking_status_to_str(booking.status)?)
     .bind(ts_to_dt(booking.created_at)?)
     .bind(ts_to_dt(booking.updated_at)?)
     .bind(booking.cancelled_at.map(ts_to_dt).transpose()?)
@@ -881,7 +884,7 @@ impl StoreTx for PgTx {
         )
         .bind(hold.id.as_uuid())
         .bind(hold.tenant_id.as_uuid())
-        .bind(hold_status_to_str(hold.status))
+        .bind(hold_status_to_str(hold.status)?)
         .bind(ts_to_dt(hold.expires_at)?)
         .bind(ts_to_dt(hold.created_at)?)
         .bind(hold.ended_at.map(ts_to_dt).transpose()?)
@@ -929,7 +932,7 @@ impl StoreTx for PgTx {
         let result = sqlx::query(
             "UPDATE holds SET status = $1, ended_at = $2 WHERE id = $3 AND tenant_id = $4",
         )
-        .bind(hold_status_to_str(to))
+        .bind(hold_status_to_str(to)?)
         .bind(ts_to_dt(at)?)
         .bind(id.as_uuid())
         .bind(tenant.as_uuid())
@@ -1028,13 +1031,13 @@ impl StoreTx for PgTx {
         ));
         qb.push_bind(filter.tenant_id.as_uuid());
         if !filter.statuses.is_empty() {
-            let statuses: Vec<String> = filter
+            let statuses: Result<Vec<String>, StoreError> = filter
                 .statuses
                 .iter()
-                .map(|status| booking_status_to_str(*status).to_string())
+                .map(|status| booking_status_to_str(*status).map(str::to_string))
                 .collect();
             qb.push(" AND b.status = ANY(");
-            qb.push_bind(statuses);
+            qb.push_bind(statuses?);
             qb.push(")");
         }
         if let Some(resource_id) = filter.resource_id {
@@ -1138,6 +1141,7 @@ impl StoreTx for PgTx {
             .execute(&mut *conn)
             .await
             .map_err(db_err)?,
+            other => return Err(backend(format!("unsupported booking status: {other:?}"))),
         };
         if result.rows_affected() != 1 {
             return Err(backend("booking to update does not exist"));
@@ -1211,7 +1215,7 @@ impl StoreTx for PgTx {
             )
             .bind(event.id.as_uuid())
             .bind(event.tenant_id.as_uuid())
-            .bind(event_kind_to_str(event.kind))
+            .bind(event_kind_to_str(event.kind)?)
             .bind(event.booking_id.map(|id| id.as_uuid()))
             .bind(event.hold_id.map(|id| id.as_uuid()))
             .bind(json_to_text(&event.payload)?)

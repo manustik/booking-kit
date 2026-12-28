@@ -1,7 +1,8 @@
 # 03 · Public API (Rust + HTTP)
 
-> This is a design sketch. Names may be adjusted while implementing, but the surface area and
-> semantics are the contract to preserve.
+> Stable public API as of **1.0.0**. The Rust surface and the HTTP contract (`openapi.json`) are
+> covered by semver from 1.0.0; extensible enums are `#[non_exhaustive]` so new variants are
+> additive. See [`08-migration.md`](08-migration.md) for the changes from 0.x.
 
 ## 1. Crate graph
 

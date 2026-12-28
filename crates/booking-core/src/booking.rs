@@ -85,6 +85,7 @@ impl Allocation {
 /// Lifecycle status of a hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum HoldStatus {
     Active,
     Confirmed,
@@ -129,6 +130,7 @@ impl Hold {
 /// Lifecycle status of a booking.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum BookingStatus {
     Confirmed,
     Cancelled,
@@ -165,6 +167,7 @@ pub struct Booking {
 
 /// Kind of outbox event.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum EventKind {
     #[serde(rename = "hold.created")]
     HoldCreated,

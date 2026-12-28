@@ -1,14 +1,15 @@
-# booking-kit (working name)
+# booking-kit
 
 **Headless, storage-agnostic booking kernel for any resource that can be reserved.**
 
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.6.0 implemented: `booking-core`, the three stores (memory,
-> SQLite, PostgreSQL), the shared `booking-conformance` suite, the `bookingd` HTTP server
-> (`booking-http`), five runnable vertical examples (`booking-examples`) and property tests.
-> Next: v1.0.0 stability, fuzzing and benchmarks (see [`docs/05-roadmap.md`](docs/05-roadmap.md)).
+> Status: **v1.0.0 — stable public API** — `booking-core`, the three stores (memory, SQLite,
+> PostgreSQL), the shared `booking-conformance` suite, the `bookingd` HTTP server (`booking-http`),
+> five runnable vertical examples (`booking-examples`), property tests, fuzz targets and Criterion
+> benchmarks. Semver applies from 1.0.0; see [`docs/05-roadmap.md`](docs/05-roadmap.md) and the
+> [0.x → 1.0 migration guide](docs/08-migration.md). MSRV: Rust 1.94.
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
 repetitive part of every booking product: deciding **when a resource is free**, **holding it while
@@ -40,7 +41,8 @@ for a time interval*.
 
 ## What it is not
 
-No pricing, taxes, discounts or quotes. No payments, deposits, folios or invoices. No emails, push
+No built-in pricing rules, taxes or discounts (a `QuoteProvider` hook stores your opaque price
+snapshot on holds, bookings and events). No payments, deposits, folios or invoices. No emails, push
 or WhatsApp. No UI, admin panel or PMS. No OTA/channel sync or iCal feeds. Those are vertical or
 product concerns; the kernel gives them a clean place to plug in.
 
@@ -48,13 +50,13 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.6.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.6.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.6.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.6.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.6.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.6.0 |
-| `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v0.6.0 |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v1.0.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v1.0.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v1.0.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v1.0.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v1.0.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v1.0.0 |
+| `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v1.0.0 |
 
 ## Quick look (library)
 
@@ -191,6 +193,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
 5. [Roadmap and governance](docs/05-roadmap.md)
 6. [Operations guide](docs/06-operations.md)
 7. [Vertical examples and adoption patterns](docs/07-verticals.md)
+8. [Migration guide: 0.x to 1.0](docs/08-migration.md)
 
 ## Repository and naming
 

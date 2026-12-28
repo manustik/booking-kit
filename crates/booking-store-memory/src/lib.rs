@@ -473,6 +473,11 @@ impl StoreTx for MemoryTx {
                 BookingStatus::Completed => booking.completed_at = Some(at),
                 BookingStatus::NoShow => booking.no_show_at = Some(at),
                 BookingStatus::Confirmed => {}
+                other => {
+                    return Err(StoreError::Backend(format!(
+                        "unsupported booking status: {other:?}"
+                    )));
+                }
             }
         }
         if release_allocations {

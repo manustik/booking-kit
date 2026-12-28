@@ -1,43 +1,34 @@
 # 05 · Roadmap and governance
 
-## 1. Repository layout (planned)
+## 1. Repository layout
 
 ```text
 booking-kit/
-├─ Cargo.toml                  # [workspace] + workspace lints
-├─ rust-toolchain.toml         # stable + rustfmt + clippy
-├─ crates/
-│  ├─ booking-core/
-│  ├─ booking-store-memory/
-│  ├─ booking-store-sqlite/
-│  ├─ booking-store-postgres/
-│  ├─ booking-conformance/     # shared test suite (dev-dependency)
-│  └─ booking-http/            # lib + src/bin/bookingd.rs
-├─ examples/
-│  ├─ hotel/
-│  ├─ salon/
-│  ├─ restaurant/
-│  ├─ padel-court/
-│  └─ equipment-rental/
-├─ docs/
-│  ├─ 01-scope.md … 05-roadmap.md
-│  ├─ architecture.md
-│  └─ deployment.md
-├─ migrations/                 # copied into each SQL store crate
-├─ openapi.json                # committed contract for bookingd
-├─ Dockerfile
-├─ docker-compose.yml
-├─ CHANGELOG.md
-├─ CONTRIBUTING.md
-├─ CODE_OF_CONDUCT.md
-├─ SECURITY.md
-├─ LICENSE                      # Apache-2.0
-└─ .github/workflows/ci.yml (+ release.yml, issues templates)
+|-- Cargo.toml                  # [workspace] + workspace lints and dependencies
+|-- crates/
+|   |-- booking-core/           # pure domain, engine, service layer, Store port
+|   |-- booking-store-memory/
+|   |-- booking-store-sqlite/
+|   |-- booking-store-postgres/
+|   |-- booking-conformance/    # shared test suite (not published)
+|   |-- booking-http/           # lib + bookingd binary
+|   `-- booking-examples/       # vertical examples (not published)
+|-- fuzz/                       # cargo-fuzz workspace (excluded from the main workspace)
+|-- docs/                       # 01-scope .. 08-migration
+|-- openapi.json                # committed contract for bookingd
+|-- Dockerfile
+|-- docker-compose.yml
+|-- CHANGELOG.md
+|-- CONTRIBUTING.md
+|-- CODE_OF_CONDUCT.md
+|-- SECURITY.md
+|-- LICENSE                     # Apache-2.0
+`-- .github/workflows/ci.yml, publish.yml (+ issue/PR templates)
 ```
-
 ## 2. Milestones
 
-Each milestone ends with a tagged release on crates.io (and GHCR image once `bookingd` exists).
+Each milestone ends with a tagged release on crates.io; `bookingd` also builds and smoke-tests its
+Docker image in CI.
 
 ### v0.1.0 — Pure core + memory store — **implemented**
 
@@ -197,13 +188,37 @@ Delivered:
 Deferred to v1.0.0: `cargo-fuzz` targets, Criterion benchmarks, WebSocket/SSE dashboard, plugin
 crate layout.
 
-### v1.0.0 — Stability
+### v1.0.0 - Stability - **implemented**
 
-- Freeze the public API; resolve every `TODO` in docs; semver guarantee.
-- Full conformance matrix (Linux/macOS/Windows, Postgres 15/16/17, SQLite current).
-- Security review of `bookingd` (auth, idempotency, input limits, DoS bounds such as max body size
-  and metadata size).
-- Docs site or mdBook, migration guide from 0.x, `CONTRIBUTING` walkthrough.
+Delivered:
+
+- **Public API frozen under semver.** Extensible public enums are `#[non_exhaustive]`
+  (`HoldStatus`, `BookingStatus`, `EventKind`, `UnavailableReason`, `IdempotencyBegin`); `docs/03`
+  documents the stable Rust + HTTP surface; migration guide in `docs/08-migration.md`.
+- **Security review and hardening of `bookingd`:**
+  - request bodies over 64 KiB return `413 payload_too_large` as `application/problem+json`
+    (documented in OpenAPI for every endpoint with a body);
+  - `ServiceConfig` limits `max_query_range` (default 31 days) and `max_allocation_duration`
+    (default 366 days), schedule-resolution cap `MAX_SCHEDULE_RESOLUTION_DAYS` (3660 days) and
+    existing collection/field limits are tabulated with threat-model guidance in `docs/06`;
+  - `sqlx` upgraded 0.8.6 -> 0.9.1 with `libsqlite3-sys` 0.39.1 (SQLite 3.54.1), fixing
+    RUSTSEC-2026-0459 / CVE-2026-119375; store SQL built from static fragments audited and wrapped
+    in `sqlx::AssertSqlSafe`; **MSRV raised to 1.94** (sqlx 0.9.1);
+  - conformance scenario and HTTP tests covering batch, metadata, allocation, query-range and
+    body-size limits.
+- **Conformance matrix:** Ubuntu and Windows on every PR/push (`conformance`), PostgreSQL
+  15/16/17 (`postgres`, `postgres 15`, `postgres 16`), `cargo-deny`, and the fuzz smoke job. macOS
+  conformance (`conformance (macos-latest)`) is opt-in via `workflow_dispatch` because
+  GitHub-hosted macOS runners can queue for a long time; run `cargo test --workspace --locked`
+  locally on macOS as well.
+- **Fuzzing and benchmarks:** `fuzz/` cargo-fuzz workspace with `schedule_parse_validate`,
+  `policy_parse_validate` and `allocation_request_parse`; Criterion benchmarks for `peak_usage`,
+  `merge_ranges` and `resolve_schedule_windows` (`cargo bench -p booking-core --bench core`).
+- **Docs:** migration guide `docs/08-migration.md`, stable API docs, operations security and
+  limits tables, vertical guide, updated README/roadmap/CHANGELOG.
+
+Deferred beyond 1.0: docs site or mdBook, WebSocket/SSE dashboard, plugin crate layout,
+release-plz/cargo-release automation.
 
 ### After v1.0 — Go companion (separate repo)
 
@@ -221,7 +236,8 @@ is a real automation pain; not part of the Rust kernel.
   --dry-run` for all crates before tagging.
 - Tags: `vX.Y.Z`. Crates.io tokens and registry credentials are secrets → register them in the
   global sensitive-data registry (`DATOS_SENSIBLES.md`) when created; never commit them.
-- MSRV: latest stable minus two minor versions; bumped only in minor releases and documented.
+- MSRV is pinned in `Cargo.toml` (`rust-version`), tested in CI and raised only with a documented
+  release note (1.94 since 1.0.0, required by sqlx 0.9.1).
 - `docs.rs` metadata: `all-features = false`, explicit feature list, docs build checked in CI.
 
 ## 4. Open-source governance
@@ -231,7 +247,8 @@ is a real automation pain; not part of the Rust kernel.
   workflow are in `CONTRIBUTING.md`.
 - **Code of conduct:** Contributor Covenant 2.1 (`CODE_OF_CONDUCT.md`).
 - **Security:** `SECURITY.md` with GitHub private vulnerability reporting; no real customer data or
-  secrets in tests/fixtures; fuzz targets for parsers are a v0.2 deliverable.
+  secrets in tests/fixtures; fuzz targets in `fuzz/` cover schedule, policy and allocation parsing;
+  `cargo-deny` tracks advisories and license policy.
 - **Issue/PR templates:** `.github/ISSUE_TEMPLATE/*` and `.github/PULL_REQUEST_TEMPLATE.md`.
 - **Ownership:** `.github/CODEOWNERS` assigns `@manustik`.
 - **Dependencies:** Dependabot (cargo + GitHub Actions, weekly) and `deny.toml` for `cargo deny
@@ -239,14 +256,22 @@ is a real automation pain; not part of the Rust kernel.
 - **Repository rules on `main`:** pull request required, required checks `ci`, `msrv`, `postgres`
   and `docker`, linear history (no merge commits), conversation resolution required, no force
   pushes, no branch deletion.
-- **CI (`.github/workflows/ci.yml`):** four required jobs:
+- **CI (`.github/workflows/ci.yml`):** four required jobs (`ci`, `msrv`, `postgres`, `docker`)
+  plus matrix and quality jobs:
   - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
     warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
     `RUSTDOCFLAGS=-D warnings`;
   - `msrv` on **1.94.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
+  - `conformance` on **Ubuntu and Windows**; `conformance (macos-latest)` is opt-in via
+    `workflow_dispatch` (GitHub-hosted macOS runners can queue for a long time);
   - `postgres` on **1.100.1** with a PostgreSQL 17 service container: conformance suite for
     `booking-store-postgres` plus `booking-http --features store-postgres` (SQLite router suite and
-    PostgreSQL backend HTTP flow) using `TEST_DATABASE_URL`;
+    PostgreSQL backend HTTP flow) using `TEST_DATABASE_URL`; `postgres 15` and `postgres 16` run
+    the same suites against older supported majors;
+  - `cargo-deny` checks licenses, advisories, bans (`allow-wildcard-paths` for workspace test
+    helpers) and registry sources via `deny.toml`;
+  - `fuzz` installs `cargo-fuzz` 0.13.2 and nightly and smoke-runs each target with
+    `-runs=1000 -max_len=4096`;
   - `docker` on `ubuntu-latest` with PostgreSQL 17: builds the `bookingd` image, runs it against
     PostgreSQL, checks `/readyz`, creates an API key through the container and smoke-tests
     authenticated `POST /v1/resources` and `PUT /v1/resources/{id}/schedule` over real HTTP.
@@ -266,9 +291,9 @@ is a real automation pain; not part of the Rust kernel.
 | 2 | License | **Apache-2.0** (`LICENSE`). |
 | 3 | Date/time library | **`jiff` 1.x** with `serde` feature. |
 | 4 | Async traits in the store port | **`async-trait`** (object-safe `Box<dyn StoreTx>`). |
-| 5 | SQLite in the first durable release | Still planned: SQLite + Postgres together in v0.2. |
-| 6 | OpenAPI tooling | Decide during v0.3 spike; contract committed either way. |
-| 7 | Telemetry | `tracing` in v0.3, Prometheus in v0.4. |
+| 5 | SQLite in the first durable release | Delivered: SQLite and PostgreSQL stores ship with embedded migrations and pass the shared conformance suite (and the HTTP backend tests). |
+| 6 | OpenAPI tooling | Delivered: `utoipa`-generated `openapi.json` committed and checked for drift in CI. |
+| 7 | Telemetry | Delivered: `tracing` logs and Prometheus `/metrics` in `bookingd`. |
 
 ## 5b. Implementation notes (v0.1.0)
 

@@ -9,47 +9,69 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
-### Added
+## [1.0.0] - 2026-12-28
 
-- Criterion benchmarks for the pure hot paths of `booking-core` (`crates/booking-core/benches/core.rs`):
-  `peak_usage` (100 / 1,000 / 10,000 rows), `merge_ranges` (same sizes) and
-  `resolve_schedule_windows` (1 month / 12 months in `Europe/Andorra`). Run with
-  `cargo bench -p booking-core --bench core`.
-- `cargo-fuzz` targets in the separate `fuzz/` workspace (`schedule_parse_validate`,
-  `policy_parse_validate`, `allocation_request_parse`) covering JSON parsing, validation,
-  schedule resolution and allocation buffer arithmetic with bounded inputs. Not built by the main
-  workspace; see `fuzz/README.md`.
+First stable release: the public Rust API and the HTTP contract (`openapi.json` 1.0.0) are frozen
+under semver, with security hardening, fuzzing, benchmarks and a wider conformance matrix.
 
-### Security
-
-- Bounded per-request schedule resolution (`MAX_SCHEDULE_RESOLUTION_DAYS` = 3660 days) and new
-  `ServiceConfig` limits `max_query_range` (default 31 days for `find_slots` spans and
-  `check_availability` items) and `max_allocation_duration` (default 366 days for holds, bookings
-  and reschedules), closing an unbounded day-by-day resolution DoS vector.
-- `bookingd` now renders oversized request bodies as `413 payload_too_large`
-  `application/problem+json` (previously a bare axum rejection) and documents `413` in OpenAPI for
-  every endpoint with a request body.
-- `docs/06-operations.md`: new "Input limits and DoS bounds" table and expanded security checklist.
-- Upgraded `sqlx` 0.8.6 -> 0.9.1 and `libsqlite3-sys` 0.30.1 -> 0.39.1 (bundles SQLite 3.54.1),
-  fixing RUSTSEC-2026-0459 / CVE-2026-119375 (uninitialized page-cache memory when opening a
-  crafted database + WAL pair). Store queries built from static SQL fragments are wrapped in
-  `sqlx::AssertSqlSafe` as required by sqlx 0.9's `SqlSafeStr` check.
-
-### Changed
+### Breaking
 
 - **MSRV raised from 1.89 to 1.94** (required by sqlx 0.9.1); the CI `msrv` job and
   `CONTRIBUTING.md` now use Rust 1.94.0.
+- `HoldStatus`, `BookingStatus`, `EventKind`, `UnavailableReason` (booking-core) and
+  `IdempotencyBegin` (booking-http) are `#[non_exhaustive]`; downstream `match` expressions need a
+  wildcard arm.
+- `ServiceConfig` gained `max_query_range` (default 31 days for `find_slots` spans and
+  `check_availability` items) and `max_allocation_duration` (default 366 days for holds, bookings
+  and reschedules). Longer ranges are rejected with `validation_error` (`422` over HTTP); raise the
+  fields for verticals that need longer stays. Struct literals must specify the new fields or
+  `..Default::default()`.
+- `resolve_schedule_windows` now rejects `from >= to` and ranges over `MAX_SCHEDULE_RESOLUTION_DAYS`
+  (3660 days) instead of resolving unbounded spans.
+- Request bodies over 64 KiB now return `413 payload_too_large` as `application/problem+json`
+  (previously a bare axum rejection); `413` is documented in OpenAPI for every endpoint with a body.
+- `sqlx` upgraded 0.8.6 -> 0.9.1 and `libsqlite3-sys` 0.30.1 -> 0.39.1 (bundles SQLite 3.54.1),
+  fixing RUSTSEC-2026-0459 / CVE-2026-119375. Store SQL built from static fragments is wrapped in
+  `sqlx::AssertSqlSafe`; no schema changes. See `docs/08-migration.md` for the upgrade recipe.
+
+### Added
+
+- Criterion benchmarks for the pure hot paths of `booking-core`
+  (`crates/booking-core/benches/core.rs`): `peak_usage` (100 / 1,000 / 10,000 rows), `merge_ranges`
+  (same sizes) and `resolve_schedule_windows` (1 month / 12 months in `Europe/Andorra`). Run with
+  `cargo bench -p booking-core --bench core`.
+- `cargo-fuzz` targets in the separate `fuzz/` workspace (`schedule_parse_validate`,
+  `policy_parse_validate`, `allocation_request_parse`) covering JSON parsing, validation, schedule
+  resolution and allocation buffer arithmetic with bounded inputs; see `fuzz/README.md`.
+- `docs/08-migration.md`: upgrade guide from 0.x to 1.0.
+- Conformance scenario `input_limits` and HTTP test `input_hardening_limits` covering schedule,
+  query-range, allocation, batch, metadata and body-size limits.
+- `docs/06-operations.md`: "Input limits and DoS bounds" table and expanded security checklist.
+
+### Security
+
+- Bounded per-request schedule resolution and new `ServiceConfig` range/allocation limits close an
+  unbounded day-by-day resolution DoS vector.
+- `bookingd` renders oversized bodies as `413 payload_too_large` problem+json.
+- `sqlx` 0.9.1 / `libsqlite3-sys` 0.39.1 fix RUSTSEC-2026-0459 (SQLite CVE-2026-119375); dynamic
+  SQL strings in the stores were audited and asserted safe.
+
+### Changed
+
+- Workspace version and published crates bumped to **1.0.0**; `openapi.json` version `1.0.0`.
+- Stable public API documented in `docs/03-public-api.md`; README, roadmap/governance, SECURITY.md
+  and CONTRIBUTING.md updated for 1.0.
 
 ### CI
 
-- Conformance matrix: tests now run on Ubuntu and Windows (`conformance`) on every PR and push, and
-  the PostgreSQL suites run against PostgreSQL 15, 16 and 17 (`postgres`, `postgres 15`,
-  `postgres 16`). macOS (`conformance (macos-latest)`) is available via manual `workflow_dispatch`
-  (release checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
-- New `cargo-deny` job (`deny.toml`) checks licenses, advisories, bans and registry sources.
-- New `fuzz` job installs nightly + cargo-fuzz and smoke-runs each fuzz target for 1,000 inputs.
+- Conformance matrix: tests run on Ubuntu and Windows (`conformance`) on every PR and push, and the
+  PostgreSQL suites run against PostgreSQL 15, 16 and 17 (`postgres`, `postgres 15`,
+  `postgres 16`). macOS (`conformance (macos-latest)`) is opt-in via `workflow_dispatch` (release
+  checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
+- New `cargo-deny` job (`deny.toml`, with `allow-wildcard-paths` and the `CDLA-Permissive-2.0`
+  license for `webpki-roots`) checks licenses, advisories, bans and registry sources.
+- New `fuzz` job installs cargo-fuzz 0.13.2 + nightly and smoke-runs each target for 1,000 inputs.
 - `CONTRIBUTING.md` documents the CI jobs.
-
 ## [0.6.0] - 2026-12-28
 
 Vertical examples and property-based tests.
@@ -276,7 +298,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/manustik/booking-kit/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/manustik/booking-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/manustik/booking-kit/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/manustik/booking-kit/compare/v0.4.0...v0.4.1
