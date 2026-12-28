@@ -31,8 +31,10 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ### CI
 
-- Conformance matrix: tests now run on Ubuntu, macOS and Windows (`conformance`), and the
-  PostgreSQL suites run against PostgreSQL 15, 16 and 17 (`postgres`, `postgres 15`, `postgres 16`).
+- Conformance matrix: tests now run on Ubuntu and Windows (`conformance`) on every PR and push, and
+  the PostgreSQL suites run against PostgreSQL 15, 16 and 17 (`postgres`, `postgres 15`,
+  `postgres 16`). macOS (`conformance (macos-latest)`) is available via manual `workflow_dispatch`
+  (release checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
 - New `cargo-deny` job (`deny.toml`) checks licenses, advisories, bans and registry sources.
 - `CONTRIBUTING.md` documents the CI jobs.
 

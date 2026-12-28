@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -113,7 +114,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
@@ -124,6 +125,27 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: conformance-${{ matrix.os }}
+
+      - name: tests
+        run: cargo test --workspace --locked
+
+  conformance-macos:
+    name: conformance (macos-latest)
+    # GitHub-hosted macOS runners can queue for a long time, so macOS conformance is opt-in via
+    # workflow_dispatch (release checklist) or local runs on a Mac. Linux and Windows run on
+    # every PR and push to main.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: conformance-macos
 
       - name: tests
         run: cargo test --workspace --locked
