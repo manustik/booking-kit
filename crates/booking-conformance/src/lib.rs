@@ -179,7 +179,170 @@ where
     events_and_listing(&factory).await;
     rescheduling_lifecycle(&factory).await;
     quote_provider_and_id_generator(&factory).await;
+    input_limits(&factory).await;
     concurrency_no_overbooking(&factory).await;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input limits and DoS bounds
+// ---------------------------------------------------------------------------------------------
+
+async fn input_limits<S, F>(factory: &F)
+where
+    S: Store + Clone + 'static,
+    F: Fn() -> S,
+{
+    let h = harness(factory).await;
+    let tenant = tenant_a();
+    let resource = setup_workshop(&h, tenant, "staff", "Ana", ResourcePolicy::default()).await;
+
+    // find_slots: at most 3660 days are resolved directly by the schedule helper.
+    let too_long_resolution = resolve_schedule_windows(
+        &workshop_schedule(resource.id, "Europe/Andorra"),
+        ts("2026-01-01T00:00:00Z"),
+        ts("2036-03-01T00:00:00Z"),
+    );
+    match too_long_resolution {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "to"),
+        other => panic!("expected validation error for schedule range, got {other:?}"),
+    }
+
+    // find_slots: the default query range is capped at 31 days.
+    let too_wide = h
+        .service
+        .find_slots(SlotQuery {
+            tenant_id: tenant,
+            resource_ids: vec![resource.id],
+            from: ts("2026-07-14T00:00:00Z"),
+            to: ts("2026-08-15T00:00:00Z"), // 32 days
+            duration: Duration::from_secs(60 * 60),
+            step: Duration::from_secs(60 * 60),
+            units: units(1),
+            limit: None,
+        })
+        .await;
+    match too_wide {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "to"),
+        other => panic!("expected validation error for slot query range, got {other:?}"),
+    }
+
+    // Exactly 31 days is still accepted.
+    let at_limit = h
+        .service
+        .find_slots(SlotQuery {
+            tenant_id: tenant,
+            resource_ids: vec![resource.id],
+            from: ts("2026-07-14T07:00:00Z"),
+            to: ts("2026-08-14T07:00:00Z"),
+            duration: Duration::from_secs(60 * 60),
+            step: Duration::from_secs(60 * 60),
+            units: units(1),
+            limit: Some(3),
+        })
+        .await
+        .expect("31-day slot query is allowed");
+    assert_eq!(at_limit.len(), 3);
+
+    // check_availability: each item is capped at the default 31-day query range.
+    let long_check = h
+        .service
+        .check_availability(
+            tenant,
+            vec![AvailabilityQuery {
+                resource_id: resource.id,
+                during: range("2026-07-14T07:00:00Z", "2026-08-15T07:00:00Z"),
+                units: units(1),
+            }],
+        )
+        .await;
+    match long_check {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "items[0].during"),
+        other => panic!("expected validation error for availability range, got {other:?}"),
+    }
+
+    // create_hold / create_booking: allocations are capped at the default 366 days.
+    let long_hold = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2027-07-16T07:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: true,
+            metadata: json!({}),
+        })
+        .await;
+    match long_hold {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "allocations[0].during"),
+        other => panic!("expected validation error for hold duration, got {other:?}"),
+    }
+
+    let long_booking = h
+        .service
+        .create_booking(CreateBooking {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2027-07-16T07:00:00Z",
+            )],
+            allow_outside_schedule: true,
+            metadata: json!({}),
+        })
+        .await;
+    match long_booking {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "allocations[0].during"),
+        other => panic!("expected validation error for booking duration, got {other:?}"),
+    }
+
+    // Batch limits are enforced before any per-item work.
+    let too_many_items: Vec<AvailabilityQuery> = (0..=500)
+        .map(|_| AvailabilityQuery {
+            resource_id: resource.id,
+            during: range("2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z"),
+            units: units(1),
+        })
+        .collect();
+    match h.service.check_availability(tenant, too_many_items).await {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "items"),
+        other => panic!("expected validation error for batch size, got {other:?}"),
+    }
+
+    let too_many_allocations: Vec<AllocationRequest> = (0..33)
+        .map(|_| alloc(&resource, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z"))
+        .collect();
+    match h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: too_many_allocations,
+            ttl: None,
+            allow_outside_schedule: true,
+            metadata: json!({}),
+        })
+        .await
+    {
+        Err(Error::Validation(err)) => assert_eq!(err.field, "allocations"),
+        other => panic!("expected validation error for allocation count, got {other:?}"),
+    }
+
+    // Nothing was persisted by the rejected writes.
+    let bookings = h
+        .service
+        .list_bookings(BookingFilter {
+            tenant_id: tenant,
+            resource_id: None,
+            statuses: Vec::new(),
+            overlapping: None,
+            cursor: None,
+            limit: None,
+        })
+        .await
+        .expect("list bookings");
+    assert!(bookings.items.is_empty());
 }
 
 // ---------------------------------------------------------------------------------------------

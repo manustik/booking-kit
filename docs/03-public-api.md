@@ -108,7 +108,9 @@ pub struct ServiceConfig {
     pub max_slot_limit: usize,        // 1000
     pub max_availability_batch: usize,// 500
     pub default_page_size: u32,       // 50
-    pub max_page_size: u32            // 200
+    pub max_page_size: u32,           // 200
+    pub max_query_range: Duration,    // 31 days (find_slots span / check item duration)
+    pub max_allocation_duration: Duration // 366 days (hold, booking, reschedule allocations)
 }
 
 pub trait Clock: Send + Sync { fn now(&self) -> Timestamp; }   // SystemClock + test clock
@@ -323,6 +325,10 @@ empty.
 - **Pagination**: bookings use `limit` (default 50, max 200) + opaque `cursor`; response
   `{ "items": [...], "next_cursor": "..." }`. Resource listing returns `{ "items": [...] }`.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
+- **Limits**: request bodies are capped at 64 KiB (`413 payload_too_large`, `application/problem+json`)
+  and every collection/range has a documented bound (metadata 16 KiB, 32 allocations, 32 slot
+  resources, 500 availability items, 31-day query range, 366-day allocation, 255-char idempotency
+  key...). See [`06-operations.md`](06-operations.md#input-limits-and-dos-bounds) for the table.
 - **OpenAPI**: generated from the handlers with utoipa (`booking_http::openapi()`) and committed as
   `openapi.json`; a test fails if the committed file drifts from the generated document.
 - **Implemented** (`crates/booking-http`): all endpoints below, API keys hashed with SHA-256
@@ -424,6 +430,7 @@ HTTP/1.1 201 Created
 
 | Domain error | Status | `code` |
 |---|---|---|
+| Request body over 64 KiB | 413 | `payload_too_large` |
 | `Validation` | 400 (malformed JSON/shape) or 422 (semantic) | `validation_error` |
 | `NotFound` | 404 | `not_found` |
 | `ScheduleMissing` | 422 | `schedule_missing` |

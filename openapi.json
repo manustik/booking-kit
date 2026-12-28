@@ -390,6 +390,16 @@
             },
             "description": "Unknown resource"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -440,6 +450,16 @@
               }
             },
             "description": "Unknown resource"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           },
           "422": {
             "content": {
@@ -579,6 +599,16 @@
             },
             "description": "Insufficient capacity or idempotency conflict"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -692,6 +722,16 @@
               }
             },
             "description": "Invalid transition or idempotency conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           }
         },
         "summary": "Cancel a booking (idempotent; supports `Idempotency-Key`).",
@@ -859,6 +899,16 @@
             },
             "description": "Insufficient capacity, invalid transition or idempotency conflict"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -963,6 +1013,16 @@
               }
             },
             "description": "Insufficient capacity, idempotency conflict or in progress"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           },
           "422": {
             "content": {
@@ -1127,6 +1187,16 @@
               }
             },
             "description": "Hold expired / not active / idempotency conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           }
         },
         "summary": "Confirm a hold into a booking (supports `Idempotency-Key`).",
@@ -1217,6 +1287,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           },
           "422": {
             "content": {
@@ -1380,6 +1460,16 @@
             },
             "description": "Not found"
           },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1481,6 +1571,16 @@
               }
             },
             "description": "Not found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Payload too large"
           },
           "422": {
             "content": {

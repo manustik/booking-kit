@@ -12,7 +12,7 @@ use crate::error::{ApiError, ProblemDetails};
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::QueryRejection;
-use axum::extract::{FromRequestParts, Path, Query, State};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
@@ -79,6 +79,35 @@ impl FromRequestParts<AppState> for AuthTenant {
 // ---------------------------------------------------------------------------------------------
 // Small parsing / response helpers
 // ---------------------------------------------------------------------------------------------
+
+/// Request body extractor that renders body-limit and read failures as RFC 9457 problems.
+pub(crate) struct ApiBody(pub Bytes);
+
+impl<S> FromRequest<S> for ApiBody
+where
+    S: Send + Sync,
+{
+    type Rejection = ApiError;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Bytes::from_request(req, state).await {
+            Ok(bytes) => Ok(Self(bytes)),
+            Err(rejection) => {
+                let status = rejection.status();
+                if status == StatusCode::PAYLOAD_TOO_LARGE {
+                    Err(ApiError::new(
+                        status,
+                        "payload_too_large",
+                        "Payload too large",
+                        "Request body must not exceed 64 KiB.",
+                    ))
+                } else {
+                    Err(ApiError::invalid_body(rejection.body_text()))
+                }
+            }
+        }
+    }
+}
 
 fn parse_body<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
     serde_json::from_slice::<T>(body)
@@ -339,14 +368,16 @@ pub(crate) struct ListResourcesQuery {
     responses(
         (status = 201, description = "Resource created", body = Object),
         (status = 401, description = "Unauthorized", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
 pub(crate) async fn create_resource(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<(StatusCode, Json<Resource>), ApiError> {
+    let body = body.0;
     let request: CreateResourceRequest = parse_body(&body)?;
     let kind = ResourceKind::new(request.kind).map_err(ApiError::from)?;
     let resource = state
@@ -429,6 +460,7 @@ pub(crate) async fn get_resource(
     responses(
         (status = 200, description = "Updated resource", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
@@ -436,8 +468,9 @@ pub(crate) async fn update_resource(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
     Path(raw_id): Path<String>,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Json<Resource>, ApiError> {
+    let body = body.0;
     let id = parse_id::<ResourceId>(&raw_id, "id")?;
     let request: UpdateResourceRequest = parse_body(&body)?;
     let resource = state
@@ -498,6 +531,7 @@ pub(crate) async fn delete_resource(
     responses(
         (status = 200, description = "Stored schedule", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
@@ -505,8 +539,9 @@ pub(crate) async fn put_schedule(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
     Path(raw_id): Path<String>,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Json<Schedule>, ApiError> {
+    let body = body.0;
     let id = parse_id::<ResourceId>(&raw_id, "id")?;
     let request: ScheduleRequest = parse_body(&body)?;
     let schedule = Schedule {
@@ -571,14 +606,16 @@ pub(crate) async fn get_schedule(
     responses(
         (status = 200, description = "Candidate slots", body = Object),
         (status = 404, description = "Unknown resource", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
 pub(crate) async fn find_slots(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Json<SlotsResponse>, ApiError> {
+    let body = body.0;
     let request: SlotQueryRequest = parse_body(&body)?;
     let units = parse_units(request.units, "units")?;
     let limit = request
@@ -613,14 +650,16 @@ pub(crate) async fn find_slots(
     responses(
         (status = 200, description = "Availability results", body = Object),
         (status = 404, description = "Unknown resource", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
 pub(crate) async fn check_availability(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Json<AvailabilityCheckResponse>, ApiError> {
+    let body = body.0;
     let request: AvailabilityCheckRequest = parse_body(&body)?;
     let results = state
         .service()
@@ -642,6 +681,7 @@ pub(crate) async fn check_availability(
     responses(
         (status = 201, description = "Hold created", body = Object),
         (status = 409, description = "Insufficient capacity, idempotency conflict or in progress", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
@@ -649,8 +689,9 @@ pub(crate) async fn create_hold(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
     headers: HeaderMap,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Response, ApiError> {
+    let body = body.0;
     let key = idempotency_key(&headers)?;
     let operation = || async {
         let request: CreateHoldRequest = parse_body(&body)?;
@@ -729,7 +770,8 @@ pub(crate) async fn release_hold(
     responses(
         (status = 201, description = "Booking confirmed", body = Object),
         (status = 409, description = "Hold expired / not active / idempotency conflict", body = ProblemDetails),
-        (status = 404, description = "Not found", body = ProblemDetails)
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails)
     )
 )]
 pub(crate) async fn confirm_hold(
@@ -737,8 +779,9 @@ pub(crate) async fn confirm_hold(
     AuthTenant(tenant): AuthTenant,
     Path(raw_id): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Response, ApiError> {
+    let body = body.0;
     let hold_id = parse_id::<HoldId>(&raw_id, "id")?;
     let key = idempotency_key(&headers)?;
     let scope = format!("POST /v1/holds/{hold_id}/confirm");
@@ -779,6 +822,7 @@ pub(crate) async fn confirm_hold(
     responses(
         (status = 201, description = "Booking created", body = Object),
         (status = 409, description = "Insufficient capacity or idempotency conflict", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
@@ -786,8 +830,9 @@ pub(crate) async fn create_booking(
     State(state): State<AppState>,
     AuthTenant(tenant): AuthTenant,
     headers: HeaderMap,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Response, ApiError> {
+    let body = body.0;
     let key = idempotency_key(&headers)?;
     let operation = || async {
         let request: CreateBookingRequest = parse_body(&body)?;
@@ -920,7 +965,8 @@ pub(crate) async fn list_bookings(
     responses(
         (status = 200, description = "Cancelled booking", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 409, description = "Invalid transition or idempotency conflict", body = ProblemDetails)
+        (status = 409, description = "Invalid transition or idempotency conflict", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails)
     )
 )]
 pub(crate) async fn cancel_booking(
@@ -928,8 +974,9 @@ pub(crate) async fn cancel_booking(
     AuthTenant(tenant): AuthTenant,
     Path(raw_id): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Response, ApiError> {
+    let body = body.0;
     let booking_id = parse_id::<BookingId>(&raw_id, "id")?;
     let key = idempotency_key(&headers)?;
     let scope = format!("POST /v1/bookings/{booking_id}/cancel");
@@ -969,6 +1016,7 @@ pub(crate) async fn cancel_booking(
         (status = 200, description = "Rescheduled booking", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
         (status = 409, description = "Insufficient capacity, invalid transition or idempotency conflict", body = ProblemDetails),
+        (status = 413, description = "Payload too large", body = ProblemDetails),
         (status = 422, description = "Validation error", body = ProblemDetails)
     )
 )]
@@ -977,8 +1025,9 @@ pub(crate) async fn reschedule_booking(
     AuthTenant(tenant): AuthTenant,
     Path(raw_id): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: ApiBody,
 ) -> Result<Response, ApiError> {
+    let body = body.0;
     let booking_id = parse_id::<BookingId>(&raw_id, "id")?;
     let key = idempotency_key(&headers)?;
     let scope = format!("POST /v1/bookings/{booking_id}/reschedule");

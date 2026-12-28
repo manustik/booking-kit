@@ -12,6 +12,12 @@ use std::collections::{HashMap, HashSet};
 pub const MAX_WEEKLY_WINDOWS: usize = 64;
 pub const MAX_EXCEPTIONS: usize = 400;
 pub const MAX_WINDOWS_PER_EXCEPTION: usize = 16;
+/// Hard safety limit for one schedule resolution: at most 3660 days (about ten years).
+///
+/// Resolution walks the calendar day by day, so longer ranges are rejected with a validation
+/// error instead of doing unbounded work.
+pub const MAX_SCHEDULE_RESOLUTION_DAYS: i64 = 3660;
+const MAX_SCHEDULE_RESOLUTION_MS: i64 = MAX_SCHEDULE_RESOLUTION_DAYS * 24 * 60 * 60 * 1000;
 /// Upper bound on candidate starts generated for a single resolved window.
 pub(crate) const MAX_SLOT_CANDIDATES_PER_WINDOW: u128 = 200_000;
 
@@ -207,6 +213,18 @@ pub(crate) fn resolve_raw_windows(
     from: Timestamp,
     to: Timestamp,
 ) -> Result<Vec<RawWindow>, ValidationError> {
+    if from >= to {
+        return Err(ValidationError::new("from", "must be before to"));
+    }
+    let span_ms = to.as_millisecond().saturating_sub(from.as_millisecond());
+    if span_ms > MAX_SCHEDULE_RESOLUTION_MS {
+        return Err(ValidationError::new(
+            "to",
+            format!(
+                "schedule resolution range must not exceed {MAX_SCHEDULE_RESOLUTION_DAYS} days"
+            ),
+        ));
+    }
     let tz = TimeZone::get(&schedule.timezone).map_err(|_| {
         ValidationError::new("timezone", "must be a valid IANA time zone identifier")
     })?;

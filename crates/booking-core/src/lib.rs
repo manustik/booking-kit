@@ -42,8 +42,9 @@ pub use resource::{
     ResourceFilter, ResourceKind, ResourcePolicy,
 };
 pub use schedule::{
-    CivilWindow, MAX_EXCEPTIONS, MAX_WEEKLY_WINDOWS, MAX_WINDOWS_PER_EXCEPTION, Schedule,
-    ScheduleException, Weekday, WeeklyWindow, merge_ranges, resolve_schedule_windows,
+    CivilWindow, MAX_EXCEPTIONS, MAX_SCHEDULE_RESOLUTION_DAYS, MAX_WEEKLY_WINDOWS,
+    MAX_WINDOWS_PER_EXCEPTION, Schedule, ScheduleException, Weekday, WeeklyWindow, merge_ranges,
+    resolve_schedule_windows,
 };
 pub use service::{
     BookingService, CancelBooking, Clock, ConfirmHold, CreateBooking, CreateHold, CreateResource,

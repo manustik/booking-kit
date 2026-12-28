@@ -9,6 +9,17 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Security
+
+- Bounded per-request schedule resolution (`MAX_SCHEDULE_RESOLUTION_DAYS` = 3660 days) and new
+  `ServiceConfig` limits `max_query_range` (default 31 days for `find_slots` spans and
+  `check_availability` items) and `max_allocation_duration` (default 366 days for holds, bookings
+  and reschedules), closing an unbounded day-by-day resolution DoS vector.
+- `bookingd` now renders oversized request bodies as `413 payload_too_large`
+  `application/problem+json` (previously a bare axum rejection) and documents `413` in OpenAPI for
+  every endpoint with a request body.
+- `docs/06-operations.md`: new "Input limits and DoS bounds" table and expanded security checklist.
+
 ## [0.6.0] - 2026-12-28
 
 Vertical examples and property-based tests.
