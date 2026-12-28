@@ -38,6 +38,11 @@ jobs:
       - name: tests
         run: cargo test --workspace --locked
 
+      - name: demo smoke test
+        run: |
+          cargo build -p booking-http --locked
+          node demo/run.mjs --smoke
+
       - name: docs
         run: cargo doc --no-deps --workspace --locked
         env:

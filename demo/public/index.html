@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>booking-kit · salon demo</title>
+  <meta name="description" content="A tiny salon booking UI on top of booking-kit and bookingd." />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <script defer src="/demo-config.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <span class="logo" aria-hidden="true">bk</span>
+        <div>
+          <strong>booking-kit</strong>
+          <span>headless booking kernel</span>
+        </div>
+      </div>
+      <div class="topbar-meta"><span class="dot" aria-hidden="true"></span> live demo · SQLite · no signup</div>
+    </header>
+
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Reference product demo</p>
+        <h1>Book a salon appointment on top of <em>booking-kit</em>.</h1>
+        <p class="lede">
+          A small static UI calling the real <code>bookingd</code> HTTP API: slot search, a 10-minute hold,
+          confirmation, cancellation and the outbox feed. The kernel handles schedules, capacity and
+          concurrency; everything you see here is product code.
+        </p>
+      </div>
+      <div class="flow" aria-label="Booking flow">
+        <span>1 · Find slots</span>
+        <span>2 · Hold 10 min</span>
+        <span>3 · Confirm</span>
+        <span>4 · Event emitted</span>
+      </div>
+    </section>
+
+    <main class="grid">
+      <section class="card book-card">
+        <div class="card-head">
+          <h2>Book an appointment</h2>
+          <span class="pill neutral" id="staff-count">…</span>
+        </div>
+
+        <form id="search-form" class="filters" autocomplete="off">
+          <label>Stylist
+            <select id="staff"></select>
+          </label>
+          <label>Date
+            <input type="date" id="date" required />
+          </label>
+          <label>Duration
+            <select id="duration">
+              <option value="30">30 min</option>
+              <option value="45" selected>45 min</option>
+              <option value="60">60 min</option>
+              <option value="90">90 min</option>
+              <option value="120">120 min</option>
+            </select>
+          </label>
+          <label>Your name
+            <input type="text" id="customer" placeholder="Guest" maxlength="80" />
+          </label>
+          <button class="btn primary" type="submit" id="search-btn">Find available slots</button>
+        </form>
+
+        <div class="slot-area">
+          <div class="slot-head">
+            <h3>Available starts</h3>
+            <span class="muted small" id="slot-summary">Pick a stylist and a date</span>
+          </div>
+          <div id="slots" class="slots" aria-live="polite">
+            <div class="empty">No search yet.</div>
+          </div>
+        </div>
+
+        <div id="checkout" class="checkout is-hidden" aria-live="polite"></div>
+      </section>
+
+      <aside class="side">
+        <section class="card">
+          <div class="card-head">
+            <h2>Bookings</h2>
+            <button class="btn ghost small" id="refresh-bookings" type="button">Refresh</button>
+          </div>
+          <div id="bookings" class="list">
+            <div class="empty">No bookings yet.</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Outbox events</h2>
+            <span class="muted small">GET /v1/events</span>
+          </div>
+          <div id="events" class="events">
+            <div class="empty">No events yet.</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+
+    <footer class="footer">
+      <span>Temporary SQLite database · deleted when the demo stops</span>
+      <span>·</span>
+      <span>Timezone: <strong id="tz-label">Europe/Andorra</strong></span>
+      <span>·</span>
+      <span>Contract: <code>openapi.json</code></span>
+    </footer>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -165,12 +165,29 @@ stays in the product and adoption tips — in
 run. `crates/booking-core/tests/properties.rs` adds `proptest` properties for capacity sweeps,
 interval merging and DST day lengths.
 
+## Demo app
+
+[`demo/`](demo/README.md) contains a small reference product: a static salon booking UI (plain
+HTML/CSS/JS, no build step) and a zero-dependency Node launcher that runs `bookingd` on a
+temporary SQLite database, seeds two stylists and proxies the API same-origin.
+
+```sh
+cargo build -p booking-http --locked
+node demo/run.mjs            # UI + API on http://127.0.0.1:5173
+node demo/run.mjs --smoke    # headless smoke test (also run in CI)
+```
+
+It walks through slot search, a 10-minute hold, confirmation, cancellation, the bookings list and
+the outbox feed. Data and the demo API key are temporary and removed on exit. See
+[`demo/README.md`](demo/README.md).
+
 ## Verify locally
 
 ```sh
 cargo test --workspace --locked
 cargo test -p booking-http --locked
 cargo run -p booking-examples -- all
+node demo/run.mjs --smoke
 cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
