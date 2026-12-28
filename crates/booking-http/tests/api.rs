@@ -1978,6 +1978,154 @@ async fn sweep_prunes_expired_idempotency_keys_and_old_outbox_events() {
     assert!(events_after.body["next_after"].is_null());
 }
 
+#[tokio::test]
+async fn input_hardening_limits() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    // Bodies over 64 KiB get a problem+json 413 instead of a bare axum rejection.
+    let oversized = format!("{{\"kind\":\"staff\",\"name\":\"{}\"}}", "a".repeat(70_000));
+    let response = send(
+        &app,
+        request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token),
+            &[],
+            Some(oversized.as_bytes()),
+        ),
+    )
+    .await;
+    assert_eq!(response.status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(response.code(), "payload_too_large");
+    assert_eq!(
+        response.body["type"],
+        "https://booking-kit.dev/problems/payload-too-large"
+    );
+    assert_eq!(
+        response.headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
+    );
+
+    // Metadata is capped at 16 KiB serialized even though the body fits in 64 KiB.
+    let metadata = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/resources",
+            Some(&token),
+            &[],
+            json!({"kind": "staff", "name": "Big", "metadata": {"blob": "x".repeat(20_000)}}),
+        ),
+    )
+    .await;
+    assert_eq!(metadata.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(metadata.code(), "validation_error");
+    assert_eq!(metadata.body["errors"][0]["field"], "metadata");
+
+    // Mass allocation is rejected before touching the store.
+    let too_many = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({"allocations": vec![
+                allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z");
+                33
+            ]}),
+        ),
+    )
+    .await;
+    assert_eq!(too_many.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(too_many.code(), "validation_error");
+    assert_eq!(too_many.body["errors"][0]["field"], "allocations");
+
+    // Query range cap (31 days by default): 32-day slot search and check item fail.
+    let too_wide_slots = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/slots",
+            Some(&token),
+            &[],
+            json!({
+                "resource_ids": [resource_id],
+                "from": "2026-07-14T00:00:00Z",
+                "to": "2026-08-15T00:00:00Z",
+                "duration_ms": 3_600_000,
+                "step_ms": 3_600_000
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(too_wide_slots.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(too_wide_slots.code(), "validation_error");
+    assert_eq!(too_wide_slots.body["errors"][0]["field"], "to");
+
+    let long_check = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/check",
+            Some(&token),
+            &[],
+            json!({"items": [{
+                "resource_id": resource_id,
+                "during": {
+                    "start": "2026-07-14T07:00:00Z",
+                    "end": "2026-08-15T07:00:00Z"
+                },
+                "units": 1
+            }]}),
+        ),
+    )
+    .await;
+    assert_eq!(long_check.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(long_check.code(), "validation_error");
+    assert_eq!(long_check.body["errors"][0]["field"], "items[0].during");
+
+    // Allocation duration cap (366 days by default).
+    let long_hold = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(
+                &resource_id,
+                "2026-07-14T07:00:00Z",
+                "2027-07-16T07:00:00Z"
+            )]}),
+        ),
+    )
+    .await;
+    assert_eq!(long_hold.status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(long_hold.code(), "validation_error");
+    assert_eq!(
+        long_hold.body["errors"][0]["field"],
+        "allocations[0].during"
+    );
+
+    // None of the rejected writes created a hold.
+    let list = send(
+        &app,
+        request(
+            Method::GET,
+            "/v1/bookings?limit=10",
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(list.status, StatusCode::OK);
+    assert_eq!(list.body["items"], json!([]));
+}
+
 #[test]
 fn openapi_document_matches_committed_contract() {
     let generated = serde_json::to_value(booking_http::openapi()).expect("openapi json");

@@ -109,24 +109,69 @@ applies pending core migrations automatically. Restore also the `btree_gist` ext
 (`pg_restore` includes `CREATE EXTENSION` when the dump contains it; if not, run it once as a
 superuser).
 
+## Input limits and DoS bounds
+
+Every request is bounded so that a single call cannot trigger unbounded CPU, memory or database
+work. Most limits live in `ServiceConfig` (so embedders can tighten them); the HTTP body cap and
+idempotency-key validation live in `bookingd`.
+
+| Area | Limit | Where | Error |
+|---|---|---|---|
+| HTTP request body | 64 KiB | `bookingd` (`DefaultBodyLimit`) | `413 payload_too_large` (problem+json) |
+| Metadata (resource, hold, booking) | 16 KiB serialized JSON object | `booking-core` | `422 validation_error` (`metadata`) |
+| Resource name / kind | 120 chars / 1..=32 bytes | `booking-core` | `422 validation_error` |
+| Capacity / buffers | 100,000 units / 7 days | `booking-core` | `422 validation_error` |
+| Schedule | 64 weekly windows, 400 exceptions, 16 windows per exception | `booking-core` | `422 validation_error` |
+| Schedule resolution span | 3660 days (~10 years) per resolution | `booking-core` (`MAX_SCHEDULE_RESOLUTION_DAYS`) | `422 validation_error` |
+| `find_slots` span / each `check_availability` item | 31 days (`max_query_range`) | `booking-core` (`ServiceConfig`) | `422 validation_error` |
+| Hold / booking / reschedule allocation duration | 366 days (`max_allocation_duration`) | `booking-core` (`ServiceConfig`) | `422 validation_error` |
+| Allocations per hold / booking / reschedule | 32 (`max_allocations`) | `booking-core` (`ServiceConfig`) | `422 validation_error` |
+| Slot query | 32 resources, limit 1..=1000 (default 200) | `booking-core` (`max_slot_limit`) | `422 validation_error` |
+| Availability batch | 500 items (`max_availability_batch`) | `booking-core` (`ServiceConfig`) | `422 validation_error` |
+| Booking page / events page | default 50, max 200 / max 1000 | `booking-core` | `422 validation_error` |
+| Hold TTL | default 15 min, max 60 min | `booking-core` (`ServiceConfig`) | `422 validation_error` |
+| Cancel reason | 500 chars | `booking-core` | `422 validation_error` |
+| `Idempotency-Key` | 1..=255 printable ASCII, no spaces | `bookingd` | `422 validation_error` |
+
+The 31-day query range and 366-day allocation cap are defaults: raise them in `ServiceConfig` when
+embedding the library if a vertical needs longer stays (e.g. annual rentals), keeping in mind that
+schedule resolution walks the calendar day by day and `MAX_SCHEDULE_RESOLUTION_DAYS` is the hard
+ceiling.
+
 ## Security checklist
 
-- Terminate TLS in front of `bookingd` (reverse proxy) unless it only listens on a private network.
-- API keys are shown once by `bookingd api-key create`; only SHA-256 hashes are stored. Revoke them
-  with `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` (immediate effect) or by
-  setting `revoked_at` in the database. Rotate keys by creating a new one and revoking the old one.
-- `GET /healthz`, `/readyz` and `/metrics` are unauthenticated by design; restrict them at the
-  network layer if needed.
-- `Idempotency-Key` values and request bodies are stored hashed/verbatim for 24 h in
-  `idempotency_keys`; do not put secrets in request bodies that are not already part of your data.
-- Error responses never include cross-tenant identifiers; unknown ids and other tenants' ids both
-  return `404 not_found`.
-- Set `RUST_LOG` conservatively in production; logs contain method, path (ids in path), status and
-  latency, not request bodies or tokens.
+- **TLS and network**: terminate TLS in front of `bookingd` (reverse proxy) unless it only listens
+  on a private network; do not expose the SQLite file or PostgreSQL port publicly.
+- **Rate limiting and timeouts**: `bookingd` has no built-in rate limiter; configure per-tenant and
+  per-IP rate limits, connection limits and request/read timeouts at the reverse proxy (or a
+  service mesh). Authenticated tenants can still issue many valid requests, so throttling belongs
+  in front of the server.
+- **API keys**: 256-bit random keys prefixed with `bk_`, shown once by `bookingd api-key create`;
+  only their SHA-256 hash and metadata are stored. Revoke with
+  `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` (immediate effect). Rotate by
+  creating a new key and revoking the old one. Never log or commit keys; treat the local SQLite
+  database as sensitive because it contains key hashes and customer metadata.
+- **Tenant isolation**: the tenant always comes from the authenticated API key, never from the URL
+  or body; cross-tenant ids return `404 not_found` without revealing existence. Legacy/unknown
+  routes do not leak stack traces; errors use RFC 9457 `application/problem+json` and internal
+  store errors return a generic `internal_error` while details go to logs.
+- **SQL**: all queries use bound parameters via `sqlx` (no string-built SQL from input).
+  Overbooking is additionally prevented in the database (PostgreSQL exclusion constraint + row
+  locks, SQLite `BEGIN IMMEDIATE` + unique indexes).
+- **Idempotency**: `Idempotency-Key` values and successful response bodies are stored for 24 h in
+  `idempotency_keys` (the response is needed for replays); do not put secrets in request bodies
+  that are not already part of your data. Failed operations release the key.
+- **Logs and probes**: `GET /healthz`, `/readyz` and `/metrics` are unauthenticated by design;
+  restrict them at the network layer if needed. Set `RUST_LOG` conservatively in production; logs
+  contain method, path (ids in path), status and latency, not request bodies or tokens. Do not log
+  metadata or `QuoteSnapshot` contents.
+- **Pricing and metadata are product data**: `QuoteProvider` runs in your process; its snapshot is
+  stored/emitted verbatim, so validate it in your adapter if size or content matters.
 
-## Current limitations (v0.4.x)
+## Current limitations
 
 - In-process metrics are per instance (not aggregated across replicas); use Prometheus to sum them.
 - No built-in rate limiting or `/metrics` authentication; put a reverse proxy in front if exposed.
 - `bookingd` is single-process; run multiple replicas against the same PostgreSQL database and let
   the row locks + exclusion constraint coordinate writers.
+- Built-in limits are per request; there is no per-tenant quota or concurrent-request limiter.

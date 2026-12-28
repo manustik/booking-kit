@@ -33,6 +33,9 @@ pub const MAX_CANCEL_REASON_CHARS: usize = 500;
 pub const MAX_EVENT_PAGE: u32 = 1000;
 
 /// Service tuning knobs with conservative defaults.
+///
+/// The range limits bound the work a single request can trigger (schedule resolution walks the
+/// calendar day by day), protecting the service from unbounded CPU use.
 #[derive(Debug, Clone)]
 pub struct ServiceConfig {
     pub default_hold_ttl: Duration,
@@ -42,6 +45,12 @@ pub struct ServiceConfig {
     pub max_availability_batch: usize,
     pub default_page_size: u32,
     pub max_page_size: u32,
+    /// Maximum span between `from` and `to` in `find_slots`, and maximum duration of each
+    /// interval in `check_availability`. Default: 31 days.
+    pub max_query_range: Duration,
+    /// Maximum duration of a single allocation in holds, direct bookings and reschedules.
+    /// Default: 366 days.
+    pub max_allocation_duration: Duration,
 }
 
 impl Default for ServiceConfig {
@@ -54,6 +63,8 @@ impl Default for ServiceConfig {
             max_availability_batch: 500,
             default_page_size: 50,
             max_page_size: 200,
+            max_query_range: Duration::from_secs(31 * 24 * 60 * 60),
+            max_allocation_duration: Duration::from_secs(366 * 24 * 60 * 60),
         }
     }
 }
@@ -372,6 +383,18 @@ impl<S: Store> BookingService<S> {
         if query.from >= query.to {
             return Err(ValidationError::new("from", "must be before to").into());
         }
+        let max_range_ms = duration_to_ms(self.config.max_query_range, "config.max_query_range")?;
+        let range_ms = query
+            .to
+            .as_millisecond()
+            .saturating_sub(query.from.as_millisecond());
+        if range_ms > max_range_ms {
+            return Err(ValidationError::new(
+                "to",
+                format!("query range must not exceed {max_range_ms} ms"),
+            )
+            .into());
+        }
         let duration_ms = query_duration_ms(&query.duration, "duration_ms")?;
         let step_ms = query_duration_ms(&query.step, "step_ms")?;
         let default_limit = 200usize.min(self.config.max_slot_limit);
@@ -464,6 +487,7 @@ impl<S: Store> BookingService<S> {
             )
             .into());
         }
+        let max_range_ms = duration_to_ms(self.config.max_query_range, "config.max_query_range")?;
         let now = self.clock.now();
         let mut tx = self.store.snapshot().await?;
         let mut resources: HashMap<ResourceId, Option<Resource>> = HashMap::new();
@@ -475,6 +499,13 @@ impl<S: Store> BookingService<S> {
                 return Err(ValidationError::new(
                     format!("items[{index}].during"),
                     "start must be before end",
+                )
+                .into());
+            }
+            if item.during.duration_ms() > max_range_ms {
+                return Err(ValidationError::new(
+                    format!("items[{index}].during"),
+                    format!("duration must not exceed {max_range_ms} ms"),
                 )
                 .into());
             }
@@ -538,6 +569,7 @@ impl<S: Store> BookingService<S> {
             &resources,
             cmd.allow_outside_schedule,
             now,
+            self.config.max_allocation_duration,
         )
         .await?;
         ensure_capacity(tx.as_mut(), tenant, &resources, &allocations, now).await?;
@@ -742,6 +774,7 @@ impl<S: Store> BookingService<S> {
             &resources,
             cmd.allow_outside_schedule,
             now,
+            self.config.max_allocation_duration,
         )
         .await?;
         ensure_capacity(tx.as_mut(), tenant, &resources, &allocations, now).await?;
@@ -933,6 +966,7 @@ impl<S: Store> BookingService<S> {
             &resources,
             cmd.allow_outside_schedule,
             now,
+            self.config.max_allocation_duration,
         )
         .await?;
 
@@ -1127,6 +1161,7 @@ async fn lock_resources(
     Ok(resources)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn build_allocations(
     tx: &mut dyn StoreTx,
     tenant: TenantId,
@@ -1134,7 +1169,10 @@ async fn build_allocations(
     resources: &HashMap<ResourceId, Resource>,
     allow_outside_schedule: bool,
     now: Timestamp,
+    max_allocation_duration: Duration,
 ) -> Result<Vec<Allocation>, Error> {
+    let max_duration_ms =
+        duration_to_ms(max_allocation_duration, "config.max_allocation_duration")?;
     let mut schedules: HashMap<ResourceId, Option<Schedule>> = HashMap::new();
     let mut stored = Vec::with_capacity(requests.len());
     let mut blocked_by_resource: HashMap<ResourceId, Vec<TimeRange>> = HashMap::new();
@@ -1145,6 +1183,13 @@ async fn build_allocations(
             return Err(ValidationError::new(
                 format!("{field}.during"),
                 "start must be before end",
+            )
+            .into());
+        }
+        if request.during.duration_ms() > max_duration_ms {
+            return Err(ValidationError::new(
+                format!("{field}.during"),
+                format!("duration must not exceed {max_duration_ms} ms"),
             )
             .into());
         }
