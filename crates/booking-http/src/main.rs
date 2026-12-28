@@ -1,9 +1,10 @@
+mod telemetry;
+
 use booking_core::{BookingService, Clock, ServiceConfig, SystemClock, TenantId};
 use booking_http::{Backend, RateLimiter, build_router_with_rate_limit};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::sync::Arc;
 use std::time::Duration;
-use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -37,6 +38,13 @@ struct Cli {
         default_value = "text"
     )]
     log_format: LogFormat,
+
+    /// OTLP/HTTP traces endpoint (full URL including `/v1/traces`, e.g.
+    /// `http://localhost:4318/v1/traces`) to enable OpenTelemetry trace export
+    /// (env BOOKING_OTEL_ENDPOINT). Also enabled when `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`
+    /// or `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+    #[arg(long, env = "BOOKING_OTEL_ENDPOINT", global = true)]
+    otel_endpoint: Option<String>,
 
     #[command(subcommand)]
     command: Command,
@@ -210,7 +218,10 @@ enum ApiKeyCommand {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    init_tracing(cli.log_format);
+    let _telemetry = telemetry::init(
+        cli.log_format,
+        telemetry::otel_endpoint(cli.otel_endpoint.clone()),
+    )?;
     let backend = Backend::connect(&cli.database).await?;
 
     match cli.command {
@@ -273,21 +284,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
-}
-
-fn init_tracing(format: LogFormat) {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
-    match format {
-        LogFormat::Text => {
-            tracing_subscriber::fmt().with_env_filter(filter).init();
-        }
-        LogFormat::Json => {
-            tracing_subscriber::fmt()
-                .json()
-                .with_env_filter(filter)
-                .init();
-        }
-    }
 }
 
 async fn shutdown_signal() {
@@ -465,6 +461,8 @@ mod tests {
             "bookingd",
             "--log-format",
             "json",
+            "--otel-endpoint",
+            "http://collector:4318/v1/traces",
             "serve",
             "--rate-limit-rps",
             "5",
@@ -473,6 +471,10 @@ mod tests {
         ])
         .expect("parse cli");
         assert!(matches!(cli.log_format, LogFormat::Json));
+        assert_eq!(
+            cli.otel_endpoint.as_deref(),
+            Some("http://collector:4318/v1/traces")
+        );
         match cli.command {
             Command::Serve(args) => {
                 assert_eq!(args.rate_limit_rps, Some(5));

@@ -1775,6 +1775,76 @@ async fn reschedule_soft_delete_and_metrics() {
 }
 
 #[tokio::test]
+async fn request_ids_trace_context_and_latency_histogram() {
+    let app = test_app().await;
+
+    // A client-supplied request id is echoed back on the response.
+    let with_id = send(
+        &app,
+        request(
+            Method::GET,
+            "/healthz",
+            None,
+            &[("x-request-id", "client-req.123")],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(with_id.status, StatusCode::OK);
+    assert_eq!(
+        with_id
+            .headers
+            .get("x-request-id")
+            .and_then(|value| value.to_str().ok()),
+        Some("client-req.123")
+    );
+    // No OpenTelemetry layer is installed in unit tests, so no trace context is emitted.
+    assert!(with_id.headers.get("traceparent").is_none());
+
+    // Missing or malformed request ids are replaced with a generated UUID.
+    let generated = send(&app, request(Method::GET, "/healthz", None, &[], None)).await;
+    let generated_id = generated
+        .headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("generated request id");
+    assert!(
+        uuid::Uuid::parse_str(generated_id).is_ok(),
+        "{generated_id}"
+    );
+
+    let malformed = send(
+        &app,
+        request(
+            Method::GET,
+            "/healthz",
+            None,
+            &[("x-request-id", "has space")],
+            None,
+        ),
+    )
+    .await;
+    let malformed_id = malformed
+        .headers
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .expect("replacement request id");
+    assert_ne!(malformed_id, "has space");
+    assert!(uuid::Uuid::parse_str(malformed_id).is_ok());
+
+    // Latency histogram is exported and counts every completed request.
+    let metrics = send(&app, request(Method::GET, "/metrics", None, &[], None)).await;
+    assert_eq!(metrics.status, StatusCode::OK);
+    let text = metrics.body.as_str().expect("metrics text");
+    let observations = metric_value(text, "bookingd_http_request_duration_seconds_count ");
+    // Three prior requests are recorded before this /metrics response itself completes.
+    assert!(observations >= 3, "{text}");
+    assert!(text.contains("bookingd_http_request_duration_seconds_bucket{le=\"+Inf\"} "));
+    assert!(text.contains("bookingd_http_request_duration_seconds_bucket{le=\"0.005\"} "));
+    assert!(text.contains("bookingd_http_request_duration_seconds_sum "));
+}
+
+#[tokio::test]
 async fn quote_provider_snapshots_over_http() {
     let app = test_app_inner(Some(Arc::new(FixedQuoteProvider))).await;
     let token = app.token_a.clone();

@@ -328,6 +328,10 @@ empty.
   from a token bucket (burst defaults to the RPS). Exhausted buckets return
   `429 rate_limited` problem+json with a `Retry-After` header in seconds. Disabled by default;
   `/healthz`, `/readyz` and `/metrics` are never rate limited.
+- **Observability headers**: every response includes `x-request-id` (a client-supplied value of
+  1..=128 `A-Za-z0-9._-` characters is echoed; anything else is replaced by a generated UUID).
+  When OTLP trace export is enabled, responses also include a W3C `traceparent` header and logs
+  carry `request_id` and `trace_id`. See [`06-operations.md`](06-operations.md#observability).
 - **Pagination**: bookings use `limit` (default 50, max 200) + opaque `cursor`; response
   `{ "items": [...], "next_cursor": "..." }`. Resource listing returns `{ "items": [...] }`.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).

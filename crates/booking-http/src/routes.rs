@@ -315,25 +315,109 @@ pub(crate) async fn readyz(State(state): State<AppState>) -> Result<Json<Value>,
 // Cross-cutting middleware and metrics
 // ---------------------------------------------------------------------------------------------
 
-/// Middleware that records Prometheus counters and emits one structured log line per request.
+/// Maximum accepted length of a client-supplied `x-request-id` header.
+const MAX_REQUEST_ID_LEN: usize = 128;
+
+/// Accepts a client-supplied request id only when it is short and safe to echo in logs/headers.
+fn valid_request_id(value: &str) -> Option<String> {
+    if value.is_empty() || value.len() > MAX_REQUEST_ID_LEN {
+        return None;
+    }
+    value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+        .then(|| value.to_owned())
+}
+
+/// Returns the W3C trace context id (`32 hex chars`) for a span when an OpenTelemetry layer is
+/// active, or `None` otherwise.
+#[cfg(feature = "otel")]
+fn trace_context(span: &tracing::Span) -> Option<(String, String)> {
+    use opentelemetry::trace::TraceContextExt;
+    use tracing_opentelemetry::OpenTelemetrySpanExt;
+
+    let context = span.context();
+    let span_context = context.span().span_context().clone();
+    if !span_context.is_valid() {
+        return None;
+    }
+    let flags = if span_context.is_sampled() {
+        "01"
+    } else {
+        "00"
+    };
+    let trace_id = span_context.trace_id().to_string();
+    let traceparent = format!("00-{trace_id}-{}-{flags}", span_context.span_id());
+    Some((trace_id, traceparent))
+}
+
+#[cfg(not(feature = "otel"))]
+fn trace_context(_span: &tracing::Span) -> Option<(String, String)> {
+    None
+}
+
+/// Middleware that records Prometheus counters/latency, propagates request and trace ids and
+/// emits one structured log line per request inside an `http_request` span.
 pub(crate) async fn track_metrics(
     State(state): State<AppState>,
     request: axum::extract::Request,
     next: Next,
 ) -> Response {
+    use tracing::Instrument;
+
     let method = request.method().clone();
     let path = request.uri().path().to_string();
-    let started = std::time::Instant::now();
-    let response = next.run(request).await;
-    let status = response.status();
-    state.metrics().record(status);
-    tracing::info!(
-        method = %method,
-        path = %path,
-        status = status.as_u16(),
-        elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        "http_request"
+    let request_id = request
+        .headers()
+        .get("x-request-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(valid_request_id)
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let span = tracing::info_span!(
+        "http_request",
+        "otel.kind" = "server",
+        "http.request.method" = %method,
+        "url.path" = %path,
+        "request_id" = %request_id,
+        "http.response.status_code" = tracing::field::Empty,
+        "otel.status_code" = tracing::field::Empty,
     );
+    let started = std::time::Instant::now();
+    let mut response = next.run(request).instrument(span.clone()).await;
+    let elapsed = started.elapsed();
+    let status = response.status();
+    span.record("http.response.status_code", i64::from(status.as_u16()));
+    if status.is_server_error() {
+        span.record("otel.status_code", "ERROR");
+    }
+    state.metrics().record_with_latency(status, elapsed);
+
+    let trace = trace_context(&span);
+    let trace_id = trace
+        .as_ref()
+        .map(|(trace_id, _)| trace_id.as_str())
+        .unwrap_or("");
+    span.in_scope(|| {
+        tracing::info!(
+            request_id = %request_id,
+            trace_id = %trace_id,
+            method = %method,
+            path = %path,
+            status = status.as_u16(),
+            elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX),
+            "http_request"
+        );
+    });
+
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&request_id) {
+        headers.insert(HeaderName::from_static("x-request-id"), value);
+    }
+    if let Some((_, traceparent)) = trace
+        && let Ok(value) = HeaderValue::from_str(&traceparent)
+    {
+        headers.insert(HeaderName::from_static("traceparent"), value);
+    }
     response
 }
 

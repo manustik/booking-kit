@@ -18,9 +18,15 @@ name = "bookingd"
 path = "src/main.rs"
 
 [features]
-default = ["store-sqlite"]
+default = ["store-sqlite", "otel"]
 store-sqlite = ["dep:booking-store-sqlite", "sqlx/sqlite"]
 store-postgres = ["dep:booking-store-postgres", "sqlx/postgres"]
+otel = [
+    "dep:opentelemetry",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry_sdk",
+    "dep:tracing-opentelemetry",
+]
 
 [lints]
 workspace = true
@@ -33,12 +39,16 @@ booking-store-postgres = { workspace = true, optional = true }
 booking-store-sqlite = { workspace = true, optional = true }
 clap.workspace = true
 jiff.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sqlx = { workspace = true, features = ["runtime-tokio", "chrono", "uuid"] }
 tokio.workspace = true
 tracing.workspace = true
+tracing-opentelemetry = { workspace = true, optional = true }
 tracing-subscriber.workspace = true
 utoipa.workspace = true
 uuid.workspace = true
