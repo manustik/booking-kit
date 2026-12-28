@@ -41,7 +41,7 @@ thiserror = "2.0"
 tokio = { version = "1.55", features = ["rt", "rt-multi-thread", "macros", "sync", "net", "signal", "io-util", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tracing = "0.1"
-tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
 utoipa = "6.0"
 uuid = { version = "1.30", features = ["v7", "v4", "serde"] }
 

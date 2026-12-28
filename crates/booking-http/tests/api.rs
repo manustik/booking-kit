@@ -8,7 +8,7 @@ use booking_core::{
     BookingService, Clock, Error as CoreError, QuoteProvider, QuoteRequest, QuoteSnapshot,
     ServiceConfig, TenantId, Timestamp,
 };
-use booking_http::{Backend, build_router};
+use booking_http::{Backend, RateLimiter, build_router, build_router_with_rate_limit};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -74,6 +74,13 @@ impl QuoteProvider for FixedQuoteProvider {
 }
 
 async fn test_app_inner(provider: Option<Arc<dyn QuoteProvider>>) -> TestApp {
+    test_app_full(provider, None).await
+}
+
+async fn test_app_full(
+    provider: Option<Arc<dyn QuoteProvider>>,
+    rate_limit: Option<(u32, u32)>,
+) -> TestApp {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("booking.sqlite");
     let backend = Backend::connect(db_path.to_str().expect("utf8 path"))
@@ -102,7 +109,13 @@ async fn test_app_inner(provider: Option<Arc<dyn QuoteProvider>>) -> TestApp {
     if let Some(provider) = provider {
         service = service.with_quote_provider(provider);
     }
-    let router = build_router(service);
+    let router = match rate_limit {
+        Some((rps, burst)) => build_router_with_rate_limit(
+            service,
+            Some(RateLimiter::new(rps, burst).expect("valid rate limit")),
+        ),
+        None => build_router(service),
+    };
     TestApp {
         _dir: dir,
         router,
@@ -2124,6 +2137,58 @@ async fn input_hardening_limits() {
     .await;
     assert_eq!(list.status, StatusCode::OK);
     assert_eq!(list.body["items"], json!([]));
+}
+
+#[tokio::test]
+async fn rate_limiting_is_per_tenant_and_returns_retry_after() {
+    let app = test_app_full(None, Some((1, 2))).await;
+
+    for _ in 0..2 {
+        let response = send(
+            &app,
+            request(Method::GET, "/v1/resources", Some(&app.token_a), &[], None),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::OK);
+    }
+    let limited = send(
+        &app,
+        request(Method::GET, "/v1/resources", Some(&app.token_a), &[], None),
+    )
+    .await;
+    assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(limited.code(), "rate_limited");
+    assert_eq!(
+        limited.headers.get(header::CONTENT_TYPE).unwrap(),
+        "application/problem+json"
+    );
+    assert!(
+        limited.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("retry after"),
+        "{:?}",
+        limited.body
+    );
+    let retry_after = limited
+        .headers
+        .get(header::RETRY_AFTER)
+        .expect("Retry-After header")
+        .to_str()
+        .unwrap();
+    assert!(retry_after.parse::<u64>().unwrap() >= 1, "{retry_after}");
+
+    // Another tenant has an independent bucket.
+    let other_tenant = send(
+        &app,
+        request(Method::GET, "/v1/resources", Some(&app.token_b), &[], None),
+    )
+    .await;
+    assert_eq!(other_tenant.status, StatusCode::OK);
+
+    // Health endpoints are not rate limited.
+    let health = send(&app, request(Method::GET, "/healthz", None, &[], None)).await;
+    assert_eq!(health.status, StatusCode::OK);
 }
 
 #[test]

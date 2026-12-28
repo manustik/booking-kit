@@ -79,6 +79,51 @@ command is safe to run online (short transactions, no table locks beyond row loc
   items, 1000 events per page, 200 bookings per page).
 - **Graceful shutdown**: `bookingd serve` handles Ctrl-C and `SIGTERM`, stops accepting new
   connections and waits for in-flight requests.
+- **Runtime controls (`bookingd serve`)**: limits and logging can be tuned without rebuilding or
+  embedding the library. Every flag has an environment variable:
+
+  | Flag | Env | Default |
+  |---|---|---|
+  | `--max-hold-ttl-ms` | `BOOKING_MAX_HOLD_TTL_MS` | 3600000 (60 min) |
+  | `--default-hold-ttl-ms` | `BOOKING_DEFAULT_HOLD_TTL_MS` | 900000 (15 min) |
+  | `--max-allocations` | `BOOKING_MAX_ALLOCATIONS` | 32 |
+  | `--max-slot-limit` | `BOOKING_MAX_SLOT_LIMIT` | 1000 |
+  | `--max-availability-batch` | `BOOKING_MAX_AVAILABILITY_BATCH` | 500 |
+  | `--max-page-size` | `BOOKING_MAX_PAGE_SIZE` | 200 (1..=200; lowers default page size too) |
+  | `--max-query-range-ms` | `BOOKING_MAX_QUERY_RANGE_MS` | 2678400000 (31 days) |
+  | `--max-allocation-duration-ms` | `BOOKING_MAX_ALLOCATION_DURATION_MS` | 31622400000 (366 days) |
+  | `--rate-limit-rps` | `BOOKING_RATE_LIMIT_RPS` | unset (disabled) |
+  | `--rate-limit-burst` | `BOOKING_RATE_LIMIT_BURST` | same as RPS |
+  | `--log-format` (global) | `LOG_FORMAT` | `text` (`json` for structured logs) |
+
+  `bookingd` refuses to start on zero/invalid limits or when the default hold TTL exceeds the
+  maximum hold TTL. Embedders can use the same knobs through `ServiceConfig`,
+  `build_router_with_rate_limit` and `RateLimiter`.
+- **Rate limiting**: when `--rate-limit-rps` is set, every authenticated `/v1` request consumes one
+  token from a per-tenant token bucket that refills at RPS up to `--rate-limit-burst` (default RPS).
+  Exhausted buckets return `429` `application/problem+json` with `code: "rate_limited"` and a
+  `Retry-After` header in seconds. `/healthz`, `/readyz` and `/metrics` are not limited. The limiter
+  is in-process and per replica: use a reverse proxy for global/IP limits and for multiple replicas.
+
+## Automation companion
+
+[`booking-kit-companion`](https://github.com/manustik/booking-kit-companion) is an optional separate
+Go service that consumes `GET /v1/events` from `bookingd`:
+
+- schedules pre-booking reminders (`REMINDERS=24h,1h`) and cancels/replaces them on reschedule or
+  cancellation;
+- delivers HMAC-SHA256 signed webhooks for every outbox event with exponential-backoff retries, a
+  persistent dead-letter queue and a retry API;
+- renders an iCal feed of confirmed bookings (`/ical/<ICAL_TOKEN>.ics` or `/ical.ics`);
+- exposes `/healthz`, `/metrics` (Prometheus), `/api/status`, `/api/bookings`, `/api/reminders`,
+  `/api/deliveries`, `/api/dlq` and `POST /api/dlq/{id}/retry`.
+
+It is stateless with respect to `bookingd` (its own JSON state file, `0600`) and ships with a
+non-root Docker image, an example signed webhook receiver and a `docker-compose.yml` stack with
+PostgreSQL, `bookingd` and the companion. Keep its `BOOKING_API_KEY`, `WEBHOOK_SECRET`,
+`REMINDER_SECRET`, `ADMIN_TOKEN` and `ICAL_TOKEN` in environment variables and treat its state file
+as sensitive (it contains raw event payloads). See the repository README for the full configuration
+and security notes.
 
 ## Backup and restore
 
@@ -142,10 +187,10 @@ ceiling.
 
 - **TLS and network**: terminate TLS in front of `bookingd` (reverse proxy) unless it only listens
   on a private network; do not expose the SQLite file or PostgreSQL port publicly.
-- **Rate limiting and timeouts**: `bookingd` has no built-in rate limiter; configure per-tenant and
-  per-IP rate limits, connection limits and request/read timeouts at the reverse proxy (or a
-  service mesh). Authenticated tenants can still issue many valid requests, so throttling belongs
-  in front of the server.
+- **Rate limiting and timeouts**: `bookingd` has an optional in-process per-tenant token bucket
+  (`--rate-limit-rps` / `--rate-limit-burst`, off by default, `429 rate_limited` + `Retry-After`).
+  Because it is per replica and tenant-scoped, also configure per-IP/global limits, connection
+  limits and request/read timeouts at the reverse proxy (or a service mesh).
 - **API keys**: 256-bit random keys prefixed with `bk_`, shown once by `bookingd api-key create`;
   only their SHA-256 hash and metadata are stored. Revoke with
   `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` (immediate effect). Rotate by
@@ -170,8 +215,11 @@ ceiling.
 
 ## Current limitations
 
-- In-process metrics are per instance (not aggregated across replicas); use Prometheus to sum them.
-- No built-in rate limiting or `/metrics` authentication; put a reverse proxy in front if exposed.
+- In-process metrics and the optional rate limiter are per instance (not aggregated across
+  replicas); use Prometheus to sum metrics and a reverse proxy for distributed/global rate limits.
+- `/metrics` is unauthenticated by design; restrict it at the network layer if exposed.
 - `bookingd` is single-process; run multiple replicas against the same PostgreSQL database and let
   the row locks + exclusion constraint coordinate writers.
-- Built-in limits are per request; there is no per-tenant quota or concurrent-request limiter.
+- The built-in rate limiter is a per-tenant token bucket (requests/second); there is no
+  concurrent-request limiter or quota/billing layer.
+- Traces are not exported over OTLP yet; stdout logs can be structured as JSON (`LOG_FORMAT=json`).

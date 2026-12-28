@@ -6,6 +6,7 @@ mod backend;
 mod dto;
 mod error;
 mod metrics;
+mod rate_limit;
 mod routes;
 
 use axum::Router;
@@ -18,6 +19,7 @@ use std::sync::Arc;
 pub use backend::{Backend, CreatedApiKey, IdempotencyBegin, SweepReport};
 pub use error::{ApiError, FieldError, ProblemDetails};
 pub use metrics::Metrics;
+pub use rate_limit::{RateLimitDecision, RateLimiter};
 pub use routes::{AuthTenant, openapi};
 
 /// Shared state for the axum handlers: the booking service (and through it, the store) plus
@@ -26,13 +28,22 @@ pub use routes::{AuthTenant, openapi};
 pub struct AppState {
     service: Arc<BookingService<Backend>>,
     metrics: Arc<Metrics>,
+    rate_limiter: Option<Arc<RateLimiter>>,
 }
 
 impl AppState {
     pub fn new(service: BookingService<Backend>) -> Self {
+        Self::with_rate_limiter(service, None)
+    }
+
+    pub fn with_rate_limiter(
+        service: BookingService<Backend>,
+        rate_limiter: Option<Arc<RateLimiter>>,
+    ) -> Self {
         Self {
             service: Arc::new(service),
             metrics: Arc::new(Metrics::new()),
+            rate_limiter,
         }
     }
 
@@ -43,12 +54,25 @@ impl AppState {
     pub fn metrics(&self) -> &Metrics {
         &self.metrics
     }
+
+    pub fn rate_limiter(&self) -> Option<&Arc<RateLimiter>> {
+        self.rate_limiter.as_ref()
+    }
 }
 
 /// Builds the complete `bookingd` router (health endpoints, `/metrics`, `/v1` API, request size
-/// limits and request metrics/logging middleware).
+/// limits and request metrics/logging middleware) without rate limiting.
 pub fn build_router(service: BookingService<Backend>) -> Router {
-    let state = AppState::new(service);
+    build_router_with_rate_limit(service, None)
+}
+
+/// Builds the complete router with an optional per-tenant rate limiter applied to every
+/// authenticated `/v1` request (health endpoints and `/metrics` are not rate limited).
+pub fn build_router_with_rate_limit(
+    service: BookingService<Backend>,
+    rate_limiter: Option<RateLimiter>,
+) -> Router {
+    let state = AppState::with_rate_limiter(service, rate_limiter.map(Arc::new));
     Router::new()
         .route("/healthz", get(routes::healthz))
         .route("/readyz", get(routes::readyz))

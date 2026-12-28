@@ -9,6 +9,23 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Added
+
+- **`bookingd serve` runtime controls** (all with matching env vars): `--max-hold-ttl-ms`
+  (`BOOKING_MAX_HOLD_TTL_MS`), `--default-hold-ttl-ms`, `--max-allocations`,
+  `--max-slot-limit`, `--max-availability-batch`, `--max-page-size`, `--max-query-range-ms`,
+  `--max-allocation-duration-ms`, plus global `--log-format json` (`LOG_FORMAT`) for structured
+  JSON logs. Invalid/zero limits and `default_hold_ttl > max_hold_ttl` are rejected at startup.
+- **Optional per-tenant rate limiting**: `RateLimiter` / `RateLimitDecision`,
+  `AppState::with_rate_limiter` and `build_router_with_rate_limit`; `bookingd serve
+  --rate-limit-rps` / `--rate-limit-burst` (default burst = RPS). Exhausted tenant buckets return
+  `429 rate_limited` problem+json with `Retry-After`; health endpoints and `/metrics` are exempt;
+  disabled by default. OpenAPI documents `429` on all `/v1` endpoints.
+- `docs/06-operations.md`: runtime-controls table, rate-limiting section,
+  `booking-kit-companion` automation section; `docs/03` rate-limit conventions; docs landing page
+  architecture diagram and use cases.
+- Published crate `homepage` metadata now points at the documentation site.
+
 ## [1.0.1] - 2026-12-28
 
 Documentation, adoption and metadata release; no runtime or API changes.

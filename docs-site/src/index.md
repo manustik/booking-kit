@@ -35,6 +35,32 @@ It has **no built-in pricing rules, taxes, discounts, payments, emails, UI or ch
 Those are product concerns: plug a `QuoteProvider` for prices, consume the outbox for
 notifications, build your UI on the HTTP API.
 
+## Architecture
+
+```text
+      your product / UI / API clients                     automation (optional)
+                 |                                                 ^
+                 v                                                 |
+  +------------------------------+    GET /v1/events    +-------------------------------+
+  | bookingd (booking-http)      | -------------------> | booking-kit-companion (Go)    |
+  | OpenAPI · API keys · 429     |                      | reminders · signed webhooks   |
+  | idempotency · metrics        |                      | retries/DLQ · iCal feed       |
+  +--------------+---------------+                      +-------------------------------+
+                 | BookingService (booking-core, pure Rust)
+       +---------+----------+
+       v                    v
+  SQLite store          PostgreSQL store (row locks + EXCLUDE USING gist)
+```
+
+The dependency direction is one-way: products call `bookingd` (or embed `booking-core` directly),
+and optional automations consume its outbox events without coupling to the write path.
+
+## Use cases
+
+The same kernel models any bookable resource: a hotel room type, a salon chair, a restaurant
+table pool, a padel court or an equipment rental pool. See the
+[vertical examples guide](07-verticals.md) for five complete mapping tables and runnable output.
+
 ## Crates
 
 | Crate | Responsibility |

@@ -66,7 +66,15 @@ impl FromRequestParts<AppState> for AuthTenant {
             return Err(ApiError::unauthorized("empty bearer token"));
         }
         match state.service().store().lookup_api_key(token).await {
-            Ok(Some(tenant)) => Ok(AuthTenant(tenant)),
+            Ok(Some(tenant)) => {
+                if let Some(limiter) = state.rate_limiter() {
+                    let decision = limiter.check(tenant);
+                    if !decision.allowed {
+                        return Err(ApiError::rate_limited(decision.retry_after));
+                    }
+                }
+                Ok(AuthTenant(tenant))
+            }
             Ok(None) => Err(ApiError::unauthorized("invalid API key")),
             Err(err) => {
                 tracing::error!(error = %err, "API key lookup failed");
@@ -369,7 +377,8 @@ pub(crate) struct ListResourcesQuery {
         (status = 201, description = "Resource created", body = Object),
         (status = 401, description = "Unauthorized", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn create_resource(
@@ -404,7 +413,8 @@ pub(crate) async fn create_resource(
     ),
     responses(
         (status = 200, description = "Resources", body = Object),
-        (status = 401, description = "Unauthorized", body = ProblemDetails)
+        (status = 401, description = "Unauthorized", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn list_resources(
@@ -438,7 +448,8 @@ pub(crate) async fn list_resources(
     responses(
         (status = 200, description = "Resource", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 401, description = "Unauthorized", body = ProblemDetails)
+        (status = 401, description = "Unauthorized", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn get_resource(
@@ -461,7 +472,8 @@ pub(crate) async fn get_resource(
         (status = 200, description = "Updated resource", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn update_resource(
@@ -498,7 +510,8 @@ pub(crate) async fn update_resource(
     responses(
         (status = 200, description = "Deactivated resource", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 401, description = "Unauthorized", body = ProblemDetails)
+        (status = 401, description = "Unauthorized", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn delete_resource(
@@ -532,7 +545,8 @@ pub(crate) async fn delete_resource(
         (status = 200, description = "Stored schedule", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn put_schedule(
@@ -569,7 +583,8 @@ pub(crate) async fn put_schedule(
     params(("id" = String, Path, description = "Resource id")),
     responses(
         (status = 200, description = "Schedule", body = Object),
-        (status = 404, description = "Not found", body = ProblemDetails)
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn get_schedule(
@@ -607,7 +622,8 @@ pub(crate) async fn get_schedule(
         (status = 200, description = "Candidate slots", body = Object),
         (status = 404, description = "Unknown resource", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn find_slots(
@@ -651,7 +667,8 @@ pub(crate) async fn find_slots(
         (status = 200, description = "Availability results", body = Object),
         (status = 404, description = "Unknown resource", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn check_availability(
@@ -682,7 +699,8 @@ pub(crate) async fn check_availability(
         (status = 201, description = "Hold created", body = Object),
         (status = 409, description = "Insufficient capacity, idempotency conflict or in progress", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn create_hold(
@@ -727,7 +745,8 @@ pub(crate) async fn create_hold(
     params(("id" = String, Path, description = "Hold id")),
     responses(
         (status = 200, description = "Hold", body = Object),
-        (status = 404, description = "Not found", body = ProblemDetails)
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn get_hold(
@@ -748,7 +767,8 @@ pub(crate) async fn get_hold(
     responses(
         (status = 200, description = "Released (or already released/expired) hold", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 409, description = "Hold already confirmed", body = ProblemDetails)
+        (status = 409, description = "Hold already confirmed", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn release_hold(
@@ -771,7 +791,8 @@ pub(crate) async fn release_hold(
         (status = 201, description = "Booking confirmed", body = Object),
         (status = 409, description = "Hold expired / not active / idempotency conflict", body = ProblemDetails),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 413, description = "Payload too large", body = ProblemDetails)
+        (status = 413, description = "Payload too large", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn confirm_hold(
@@ -823,7 +844,8 @@ pub(crate) async fn confirm_hold(
         (status = 201, description = "Booking created", body = Object),
         (status = 409, description = "Insufficient capacity or idempotency conflict", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn create_booking(
@@ -867,7 +889,8 @@ pub(crate) async fn create_booking(
     params(("id" = String, Path, description = "Booking id")),
     responses(
         (status = 200, description = "Booking", body = Object),
-        (status = 404, description = "Not found", body = ProblemDetails)
+        (status = 404, description = "Not found", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn get_booking(
@@ -904,7 +927,8 @@ pub(crate) struct ListBookingsQuery {
     ),
     responses(
         (status = 200, description = "Bookings page", body = Object),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn list_bookings(
@@ -966,7 +990,8 @@ pub(crate) async fn list_bookings(
         (status = 200, description = "Cancelled booking", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
         (status = 409, description = "Invalid transition or idempotency conflict", body = ProblemDetails),
-        (status = 413, description = "Payload too large", body = ProblemDetails)
+        (status = 413, description = "Payload too large", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn cancel_booking(
@@ -1017,7 +1042,8 @@ pub(crate) async fn cancel_booking(
         (status = 404, description = "Not found", body = ProblemDetails),
         (status = 409, description = "Insufficient capacity, invalid transition or idempotency conflict", body = ProblemDetails),
         (status = 413, description = "Payload too large", body = ProblemDetails),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn reschedule_booking(
@@ -1065,7 +1091,8 @@ pub(crate) async fn reschedule_booking(
     responses(
         (status = 200, description = "Completed booking", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 409, description = "Invalid transition", body = ProblemDetails)
+        (status = 409, description = "Invalid transition", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn complete_booking(
@@ -1086,7 +1113,8 @@ pub(crate) async fn complete_booking(
     responses(
         (status = 200, description = "No-show booking", body = Object),
         (status = 404, description = "Not found", body = ProblemDetails),
-        (status = 409, description = "Invalid transition", body = ProblemDetails)
+        (status = 409, description = "Invalid transition", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn no_show_booking(
@@ -1119,7 +1147,8 @@ pub(crate) struct ListEventsQuery {
     ),
     responses(
         (status = 200, description = "Events page", body = Object),
-        (status = 422, description = "Validation error", body = ProblemDetails)
+        (status = 422, description = "Validation error", body = ProblemDetails),
+        (status = 429, description = "Rate limited (when a rate limiter is configured)", body = ProblemDetails)
     )
 )]
 pub(crate) async fn list_events(

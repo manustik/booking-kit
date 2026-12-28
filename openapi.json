@@ -409,6 +409,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Batch exact-interval availability checks.",
@@ -470,6 +480,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Search fixed-duration slots.",
@@ -559,6 +579,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "List bookings with filters and cursor pagination (descending by creation time).",
@@ -618,6 +648,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Create a booking directly (supports `Idempotency-Key`).",
@@ -660,6 +700,16 @@
               }
             },
             "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Get a booking by id.",
@@ -732,6 +782,16 @@
               }
             },
             "description": "Payload too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Cancel a booking (idempotent; supports `Idempotency-Key`).",
@@ -784,6 +844,16 @@
               }
             },
             "description": "Invalid transition"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Mark a booking as completed.",
@@ -836,6 +906,16 @@
               }
             },
             "description": "Invalid transition"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Mark a booking as no-show.",
@@ -918,6 +998,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Atomically reschedule a confirmed booking (keeps its id and metadata; supports\n`Idempotency-Key`).",
@@ -972,6 +1062,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Poll the outbox feed.",
@@ -1033,6 +1133,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Create a hold (supports `Idempotency-Key`).",
@@ -1085,6 +1195,16 @@
               }
             },
             "description": "Hold already confirmed"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Release a hold (idempotent).",
@@ -1125,6 +1245,16 @@
               }
             },
             "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Get a hold by id.",
@@ -1197,6 +1327,16 @@
               }
             },
             "description": "Payload too large"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Confirm a hold into a booking (supports `Idempotency-Key`).",
@@ -1248,6 +1388,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "List resources of the authenticated tenant.",
@@ -1307,6 +1457,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Create a resource.",
@@ -1359,6 +1519,16 @@
               }
             },
             "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Soft-delete a resource (`active = false`, idempotent). Existing holds and bookings stay\nvalid; new holds/bookings are rejected with `resource_inactive`. Resources are never\nhard-deleted through the API.",
@@ -1409,6 +1579,16 @@
               }
             },
             "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Get a resource by id.",
@@ -1479,6 +1659,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Partially update a resource (name, policy, active, metadata).",
@@ -1521,6 +1711,16 @@
               }
             },
             "description": "Not found"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Get the schedule of a resource.",
@@ -1591,6 +1791,16 @@
               }
             },
             "description": "Validation error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "Rate limited (when a rate limiter is configured)"
           }
         },
         "summary": "Replace the schedule of a resource.",
