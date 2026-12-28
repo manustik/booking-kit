@@ -75,6 +75,8 @@ cargo run -p booking-examples -- all
 cargo test -p booking-http --locked
 cargo test -p booking-http --features store-postgres --no-run --locked
 cargo doc --no-deps --workspace --locked --open
+cargo bench -p booking-core --bench core            # Criterion benchmarks (release build)
+cargo bench -p booking-core --bench core -- --quick # fast smoke run
 
 # Public HTTP contract: test fails when openapi.json drifts from the handlers.
 cargo test -p booking-http --test api openapi_document_matches_committed_contract
@@ -93,6 +95,23 @@ For PowerShell replace `VAR=value command` with `$env:VAR = 'value'; command` (a
 The PostgreSQL test creates one isolated schema per store instance and never touches existing
 tables. Without `TEST_DATABASE_URL` the test is skipped locally (the `postgres` CI job always runs
 it). The `booking-store-postgres` crate needs PostgreSQL 15+ with the `btree_gist` extension.
+
+### Fuzzing
+
+`fuzz/` is a separate cargo-fuzz workspace (excluded from the main workspace, so a nightly
+toolchain and `cargo-fuzz` are only needed for fuzzing). It requires a nightly toolchain and works
+on Linux, macOS or WSL:
+
+```sh
+cargo install cargo-fuzz
+cargo +nightly fuzz run schedule_parse_validate
+cargo +nightly fuzz run policy_parse_validate
+cargo +nightly fuzz run allocation_request_parse
+cargo +nightly fuzz list
+```
+
+Targets cap input sizes and resolution ranges; findings are written to `fuzz/artifacts/<target>/`
+and corpora to `fuzz/corpus/<target>/` (both ignored by Git). See `fuzz/README.md`.
 
 ## Workflow
 

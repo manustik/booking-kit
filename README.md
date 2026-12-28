@@ -166,6 +166,7 @@ interval merging and DST day lengths.
 cargo test --workspace --locked
 cargo test -p booking-http --locked
 cargo run -p booking-examples -- all
+cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
