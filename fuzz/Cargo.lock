@@ -37,6 +37,7 @@ version = "0.0.0"
 dependencies = [
  "booking-core",
  "libfuzzer-sys",
+ "serde",
  "serde_json",
 ]
 

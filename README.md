@@ -205,6 +205,8 @@ cargo test --workspace --locked
 cargo test -p booking-http --locked
 cargo run -p booking-examples -- all
 node demo/run.mjs --smoke
+cargo build -p booking-http --locked
+node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
 cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
@@ -254,9 +256,12 @@ on every push to `main`).
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public security issues.
 - [CHANGELOG.md](CHANGELOG.md) — release notes (Keep a Changelog).
 - `main` is protected: PR required, required checks `ci`, `msrv`, `conformance (ubuntu-latest)`,
-  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`
-  and `docker`, linear history, no force pushes or deletions. Dependencies are bumped weekly by
-  Dependabot.
+  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`,
+  `bench`, `docker` and `dependency-review`, linear history, no force pushes or deletions.
+  Dependencies are bumped weekly by Dependabot; OpenSSF Scorecard runs weekly and on pushes to
+  `main`, uploading SARIF to code scanning. Workflow actions are pinned to commit SHAs with
+  `persist-credentials: false` and least-privilege `permissions`. The `ci` job also runs a
+  read-path load smoke test (`scripts/load-test.mjs`) against a freshly started `bookingd`.
 
 ## License
 
