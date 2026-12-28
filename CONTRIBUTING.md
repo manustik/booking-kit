@@ -163,9 +163,16 @@ or a separate companion project.
    re-runs fmt/clippy/tests/docs, then publishes in dependency order:
    `booking-core` → `booking-store-memory` → `booking-store-sqlite` →
    `booking-store-postgres` → `booking-http` (`booking-conformance` is not published).
-   It uses the `CARGO_REGISTRY_TOKEN` secret and skips versions already on crates.io, so a retry is
-   safe. Registry tokens live in GitHub Actions secrets, never in the repository, and are recorded
-   (metadata only) in the global sensitive-data registry.
+   It authenticates with **crates.io Trusted Publishing** (GitHub OIDC via
+   `rust-lang/crates-io-auth-action`); no long-lived crates.io token or repository secret is stored.
+   Each of the five publishable crates must have a Trusted Publisher configured on crates.io for
+   owner `manustik`, repository `booking-kit`, workflow `publish.yml` (environment left empty).
+   The workflow checks out the tag, verifies it matches the workspace version, re-runs
+   fmt/clippy/tests/docs, then publishes in dependency order:
+   `booking-core` → `booking-store-memory` → `booking-store-sqlite` →
+   `booking-store-postgres` → `booking-http` (`booking-conformance` is not published). It skips
+   versions already on crates.io, so a retry is safe. Credentials and registry settings are
+   recorded (metadata only) in the global sensitive-data registry.
 
 ## Questions
 

@@ -9,6 +9,14 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Changed
+
+- Publish workflow now authenticates with **crates.io Trusted Publishing** (GitHub OIDC via
+  `rust-lang/crates-io-auth-action`) instead of the long-lived `CARGO_REGISTRY_TOKEN` secret;
+  requires a Trusted Publisher configured per crate on crates.io (`manustik/booking-kit`,
+  workflow `publish.yml`) and `id-token: write` permission. The long-lived token was removed from
+  GitHub and Bitwarden.
+
 ## [0.5.0] - 2026-12-28
 
 Extension points: pricing snapshots, deterministic identifiers and API-key revocation.
