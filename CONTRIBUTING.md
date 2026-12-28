@@ -108,6 +108,19 @@ it). The `booking-store-postgres` crate needs PostgreSQL 15+ with the `btree_gis
 `main` is protected: direct pushes are rejected. PRs need the `ci` check green, a linear history
 (squash or rebase, no merge commits) and resolved review threads.
 
+CI jobs in `.github/workflows/ci.yml`:
+
+| Job | What it runs |
+|---|---|
+| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
+| `msrv` | `cargo test --workspace --locked` on Rust 1.94.0. |
+| `conformance` | `cargo test --workspace --locked` on Ubuntu and Windows. |
+| `conformance (macos-latest)` | macOS test run, opt-in via **Run workflow** (`workflow_dispatch`) because GitHub-hosted macOS runners can queue for a long time. |
+| `postgres` | PostgreSQL 17: `booking-store-postgres` conformance + `booking-http --features store-postgres`. |
+| `postgres 15`, `postgres 16` | The same PostgreSQL suites against older supported majors. |
+| `cargo-deny` | Licenses, advisories, bans and registry sources (`deny.toml`). |
+| `docker` | Builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
+
 ## Repository layout
 
 | Path | What goes there |

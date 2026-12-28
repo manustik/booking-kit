@@ -29,6 +29,15 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 - **MSRV raised from 1.89 to 1.94** (required by sqlx 0.9.1); the CI `msrv` job and
   `CONTRIBUTING.md` now use Rust 1.94.0.
 
+### CI
+
+- Conformance matrix: tests now run on Ubuntu and Windows (`conformance`) on every PR and push, and
+  the PostgreSQL suites run against PostgreSQL 15, 16 and 17 (`postgres`, `postgres 15`,
+  `postgres 16`). macOS (`conformance (macos-latest)`) is available via manual `workflow_dispatch`
+  (release checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
+- New `cargo-deny` job (`deny.toml`) checks licenses, advisories, bans and registry sources.
+- `CONTRIBUTING.md` documents the CI jobs.
+
 ## [0.6.0] - 2026-12-28
 
 Vertical examples and property-based tests.
