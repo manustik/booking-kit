@@ -138,6 +138,7 @@ CI jobs in `.github/workflows/ci.yml`:
 | `postgres` | PostgreSQL 17: `booking-store-postgres` conformance + `booking-http --features store-postgres`. |
 | `postgres 15`, `postgres 16` | The same PostgreSQL suites against older supported majors. |
 | `cargo-deny` | Licenses, advisories, bans and registry sources (`deny.toml`). |
+| `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 1,000 inputs (`fuzz/`, see below). |
 | `docker` | Builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
 
 ## Repository layout

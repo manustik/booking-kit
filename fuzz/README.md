@@ -30,8 +30,8 @@ cargo +nightly fuzz run schedule_parse_validate
 cargo +nightly fuzz run policy_parse_validate
 cargo +nightly fuzz run allocation_request_parse
 
-# short smoke runs (used in CI):
-cargo +nightly fuzz run schedule_parse_validate -- -runs=2000
+# short smoke runs (CI runs each target for -runs=1000):
+cargo +nightly fuzz run schedule_parse_validate -- -runs=1000
 # list / minimize a crashing input:
 cargo +nightly fuzz list
 cargo +nightly fuzz tmin schedule_parse_validate artifacts/schedule_parse_validate/crash-...

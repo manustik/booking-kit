@@ -47,6 +47,7 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   `postgres 16`). macOS (`conformance (macos-latest)`) is available via manual `workflow_dispatch`
   (release checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
 - New `cargo-deny` job (`deny.toml`) checks licenses, advisories, bans and registry sources.
+- New `fuzz` job installs nightly + cargo-fuzz and smoke-runs each fuzz target for 1,000 inputs.
 - `CONTRIBUTING.md` documents the CI jobs.
 
 ## [0.6.0] - 2026-12-28

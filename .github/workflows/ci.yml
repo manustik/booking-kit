@@ -191,6 +191,30 @@ jobs:
       - name: HTTP backend tests
         run: cargo test -p booking-http --features store-postgres --locked
 
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Install nightly Rust toolchain
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+
+      - name: Smoke-run each fuzz target
+        working-directory: fuzz
+        run: |
+          for target in schedule_parse_validate policy_parse_validate allocation_request_parse; do
+            cargo +nightly fuzz run "$target" -- -runs=1000 -max_len=4096
+          done
+
   docker:
     name: docker
     runs-on: ubuntu-latest
