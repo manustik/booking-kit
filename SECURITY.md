@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-booking-kit is pre-1.0. Security fixes land on the latest released minor line.
+Security fixes land on the latest released minor line.
 
 | Version | Supported |
 |---|---|
-| 0.1.x (current) | Yes |
-| < 0.1 | No |
+| 1.0.x (current) | Yes |
+| < 1.0 | No |
 
 ## Reporting a vulnerability
 
@@ -41,7 +41,7 @@ Please allow reasonable time for a fix before public disclosure.
 
 ## Scope
 
-In scope (once the corresponding crate exists):
+In scope:
 
 - `booking-core`: domain logic, validation, schedule/DST resolution, holds and expiry, booking
   state machine, capacity checks, tenant isolation, outbox events.

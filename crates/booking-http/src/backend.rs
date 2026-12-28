@@ -30,6 +30,7 @@ pub struct SweepReport {
 
 /// Decision returned when starting an idempotent operation.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum IdempotencyBegin {
     /// No live record for the key; the caller owns execution and must complete or abort it.
     Proceed,

@@ -146,11 +146,12 @@ CI jobs in `.github/workflows/ci.yml`:
 | Path | What goes there |
 |---|---|
 | `crates/booking-core` | Domain types, validation, availability engine, service layer, `Store` port. No I/O. |
-| `crates/booking-store-*` | Store implementations (SQLite, PostgreSQL to come). |
+| `crates/booking-store-*` | Store implementations: memory (reference), SQLite, PostgreSQL. |
 | `crates/booking-conformance` | Shared test suite that every store must pass (not published). |
 | `crates/booking-http` | Reference HTTP server `bookingd` (axum router, OpenAPI, API-key auth, idempotency). |
 | `crates/booking-examples` | Runnable deterministic vertical examples (hotel, salon, restaurant, court, rental); not published. |
-| `docs/` | Design docs. Proposals that change architecture start here or in an issue. |
+| `fuzz/` | cargo-fuzz workspace (excluded from the main workspace; nightly only). |
+| `docs/` | Design, API, operations and migration docs. Proposals that change architecture start here or in an issue. |
 
 ## Adding or changing a store
 
@@ -172,7 +173,8 @@ CI jobs in `.github/workflows/ci.yml`:
 - Re-export every new public item from the crate root so documentation and imports stay uniform.
 - Run `cargo doc --no-deps --workspace` with `RUSTDOCFLAGS="-D warnings"` and add doc examples where
   they clarify behaviour.
-- Update `docs/03-public-api.md` and `CHANGELOG.md`.
+- Update `docs/03-public-api.md` and `CHANGELOG.md`; note user-facing breaking changes in
+  `docs/08-migration.md` when preparing a release.
 
 ## Adding a vertical-specific feature
 
@@ -190,25 +192,23 @@ or a separate companion project.
 ## Release process (maintainers)
 
 1. Move `Unreleased` items in `CHANGELOG.md` to the new version; update the compare links.
-2. Bump `version` in the workspace `Cargo.toml`.
+   Record breaking changes in `docs/08-migration.md`.
+2. Bump `version` in the workspace `Cargo.toml` (and the workspace path dependencies) and refresh
+   `openapi.json` (`UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`).
 3. Ensure `main` is green and open a PR for the release commit (`chore(release): vX.Y.Z`).
 4. Tag `vX.Y.Z` on the merge commit (`git tag -a vX.Y.Z <sha> -m "vX.Y.Z: …"` +
    `git push origin vX.Y.Z`) and wait for the `main` CI run on that commit to be green.
-5. Publish from GitHub Actions: **Actions → Publish to crates.io → Run workflow**, branch `main`,
+5. Publish from GitHub Actions: **Actions -> Publish to crates.io -> Run workflow**, branch `main`,
    input `tag = vX.Y.Z`. The workflow checks out the tag, verifies it matches the workspace version,
-   re-runs fmt/clippy/tests/docs, then publishes in dependency order:
-   `booking-core` → `booking-store-memory` → `booking-store-sqlite` →
-   `booking-store-postgres` → `booking-http` (`booking-conformance` is not published).
-   It authenticates with **crates.io Trusted Publishing** (GitHub OIDC via
-   `rust-lang/crates-io-auth-action`); no long-lived crates.io token or repository secret is stored.
-   Each of the five publishable crates must have a Trusted Publisher configured on crates.io for
-   owner `manustik`, repository `booking-kit`, workflow `publish.yml` (environment left empty).
-   The workflow checks out the tag, verifies it matches the workspace version, re-runs
-   fmt/clippy/tests/docs, then publishes in dependency order:
-   `booking-core` → `booking-store-memory` → `booking-store-sqlite` →
-   `booking-store-postgres` → `booking-http` (`booking-conformance` is not published). It skips
-   versions already on crates.io, so a retry is safe. Credentials and registry settings are
-   recorded (metadata only) in the global sensitive-data registry.
+   re-runs fmt/clippy/tests/docs, then authenticates with **crates.io Trusted Publishing** (GitHub
+   OIDC via `rust-lang/crates-io-auth-action`; no long-lived token or repository secret is stored)
+   and publishes in dependency order: `booking-core` -> `booking-store-memory` ->
+   `booking-store-sqlite` -> `booking-store-postgres` -> `booking-http` (`booking-conformance` and
+   `booking-examples` are not published). Each of the five publishable crates must have a Trusted
+   Publisher configured on crates.io for owner `manustik`, repository `booking-kit`, workflow
+   `publish.yml` (environment left empty). It skips versions already on crates.io, so a retry is
+   safe. Credentials and registry settings are recorded (metadata only) in the global
+   sensitive-data registry.
 
 ## Questions
 

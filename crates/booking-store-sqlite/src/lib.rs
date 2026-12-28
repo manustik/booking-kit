@@ -81,12 +81,13 @@ fn text_to_json(text: &str) -> Result<Value, StoreError> {
     serde_json::from_str(text).map_err(|err| backend(format!("metadata decode error: {err}")))
 }
 
-fn hold_status_to_str(status: HoldStatus) -> &'static str {
+fn hold_status_to_str(status: HoldStatus) -> Result<&'static str, StoreError> {
     match status {
-        HoldStatus::Active => "active",
-        HoldStatus::Confirmed => "confirmed",
-        HoldStatus::Released => "released",
-        HoldStatus::Expired => "expired",
+        HoldStatus::Active => Ok("active"),
+        HoldStatus::Confirmed => Ok("confirmed"),
+        HoldStatus::Released => Ok("released"),
+        HoldStatus::Expired => Ok("expired"),
+        other => Err(backend(format!("unsupported hold status: {other:?}"))),
     }
 }
 
@@ -100,12 +101,13 @@ fn hold_status_from_str(value: &str) -> Result<HoldStatus, StoreError> {
     }
 }
 
-fn booking_status_to_str(status: BookingStatus) -> &'static str {
+fn booking_status_to_str(status: BookingStatus) -> Result<&'static str, StoreError> {
     match status {
-        BookingStatus::Confirmed => "confirmed",
-        BookingStatus::Cancelled => "cancelled",
-        BookingStatus::Completed => "completed",
-        BookingStatus::NoShow => "no_show",
+        BookingStatus::Confirmed => Ok("confirmed"),
+        BookingStatus::Cancelled => Ok("cancelled"),
+        BookingStatus::Completed => Ok("completed"),
+        BookingStatus::NoShow => Ok("no_show"),
+        other => Err(backend(format!("unsupported booking status: {other:?}"))),
     }
 }
 
@@ -119,16 +121,17 @@ fn booking_status_from_str(value: &str) -> Result<BookingStatus, StoreError> {
     }
 }
 
-fn event_kind_to_str(kind: EventKind) -> &'static str {
+fn event_kind_to_str(kind: EventKind) -> Result<&'static str, StoreError> {
     match kind {
-        EventKind::HoldCreated => "hold.created",
-        EventKind::HoldReleased => "hold.released",
-        EventKind::HoldConfirmed => "hold.confirmed",
-        EventKind::BookingCreated => "booking.created",
-        EventKind::BookingCancelled => "booking.cancelled",
-        EventKind::BookingCompleted => "booking.completed",
-        EventKind::BookingNoShow => "booking.no_show",
-        EventKind::BookingRescheduled => "booking.rescheduled",
+        EventKind::HoldCreated => Ok("hold.created"),
+        EventKind::HoldReleased => Ok("hold.released"),
+        EventKind::HoldConfirmed => Ok("hold.confirmed"),
+        EventKind::BookingCreated => Ok("booking.created"),
+        EventKind::BookingCancelled => Ok("booking.cancelled"),
+        EventKind::BookingCompleted => Ok("booking.completed"),
+        EventKind::BookingNoShow => Ok("booking.no_show"),
+        EventKind::BookingRescheduled => Ok("booking.rescheduled"),
+        other => Err(backend(format!("unsupported event kind: {other:?}"))),
     }
 }
 
@@ -371,7 +374,7 @@ async fn insert_booking_row(
     )
     .bind(booking.id.to_string())
     .bind(booking.tenant_id.to_string())
-    .bind(booking_status_to_str(booking.status))
+    .bind(booking_status_to_str(booking.status)?)
     .bind(ts_to_us(booking.created_at))
     .bind(ts_to_us(booking.updated_at))
     .bind(booking.cancelled_at.map(ts_to_us))
@@ -870,7 +873,7 @@ impl StoreTx for SqliteTx {
         )
         .bind(hold.id.to_string())
         .bind(hold.tenant_id.to_string())
-        .bind(hold_status_to_str(hold.status))
+        .bind(hold_status_to_str(hold.status)?)
         .bind(ts_to_us(hold.expires_at))
         .bind(ts_to_us(hold.created_at))
         .bind(hold.ended_at.map(ts_to_us))
@@ -919,7 +922,7 @@ impl StoreTx for SqliteTx {
         let result = sqlx::query(
             "UPDATE holds SET status = ?, ended_at_us = ? WHERE id = ? AND tenant_id = ?",
         )
-        .bind(hold_status_to_str(to))
+        .bind(hold_status_to_str(to)?)
         .bind(ts_to_us(at))
         .bind(&id_s)
         .bind(&tenant_s)
@@ -1023,7 +1026,7 @@ impl StoreTx for SqliteTx {
                 if index > 0 {
                     qb.push(", ");
                 }
-                qb.push_bind(booking_status_to_str(*status));
+                qb.push_bind(booking_status_to_str(*status)?);
             }
             qb.push(")");
         }
@@ -1126,6 +1129,7 @@ impl StoreTx for SqliteTx {
             .execute(&mut **tx)
             .await
             .map_err(db_err)?,
+            other => return Err(backend(format!("unsupported booking status: {other:?}"))),
         };
         if result.rows_affected() != 1 {
             return Err(backend("booking to update does not exist"));
@@ -1198,7 +1202,7 @@ impl StoreTx for SqliteTx {
             )
             .bind(event.id.to_string())
             .bind(event.tenant_id.to_string())
-            .bind(event_kind_to_str(event.kind))
+            .bind(event_kind_to_str(event.kind)?)
             .bind(event.booking_id.map(|id| id.to_string()))
             .bind(event.hold_id.map(|id| id.to_string()))
             .bind(json_to_text(&event.payload)?)

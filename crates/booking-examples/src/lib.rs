@@ -345,6 +345,7 @@ fn reason_label(reason: Option<booking_core::UnavailableReason>) -> &'static str
         Some(DurationNotAllowed) => "duration_not_allowed",
         Some(AdvanceViolation) => "advance_violation",
         Some(InsufficientCapacity) => "insufficient_capacity",
+        _ => "unknown",
     }
 }
 
@@ -354,6 +355,7 @@ fn hold_status_label(status: booking_core::HoldStatus) -> &'static str {
         booking_core::HoldStatus::Confirmed => "confirmed",
         booking_core::HoldStatus::Released => "released",
         booking_core::HoldStatus::Expired => "expired",
+        _ => "unknown",
     }
 }
 
@@ -560,6 +562,7 @@ async fn hotel() -> Result<Report, Box<dyn std::error::Error>> {
                 EventKind::BookingCompleted => "booking.completed",
                 EventKind::BookingNoShow => "booking.no_show",
                 EventKind::BookingRescheduled => "booking.rescheduled",
+                _ => "unknown",
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -719,6 +722,7 @@ async fn salon() -> Result<Report, Box<dyn std::error::Error>> {
                 EventKind::BookingCompleted => "booking.completed",
                 EventKind::BookingNoShow => "booking.no_show",
                 EventKind::BookingRescheduled => "booking.rescheduled",
+                _ => "unknown",
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -921,6 +925,7 @@ async fn restaurant() -> Result<Report, Box<dyn std::error::Error>> {
                 EventKind::BookingCompleted => "booking.completed",
                 EventKind::BookingNoShow => "booking.no_show",
                 EventKind::BookingRescheduled => "booking.rescheduled",
+                _ => "unknown",
             })
             .collect::<Vec<_>>()
             .join(", ")
@@ -1303,6 +1308,7 @@ async fn rental() -> Result<Report, Box<dyn std::error::Error>> {
                 EventKind::BookingCompleted => "booking.completed",
                 EventKind::BookingNoShow => "booking.no_show",
                 EventKind::BookingRescheduled => "booking.rescheduled",
+                _ => "unknown",
             })
             .collect::<Vec<_>>()
             .join(", ")
