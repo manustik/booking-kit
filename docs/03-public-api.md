@@ -81,10 +81,13 @@ pub struct AllocationRequest {
 
 pub struct Allocation {                      // stored form, returned in holds/bookings
     pub resource_id: ResourceId,
-    pub during: TimeRange,                   // actual [start, end)
-    pub blocked: TimeRange,                  // [start - buffer_before, end + buffer_after)
+    pub starts_at: Timestamp,                // actual [starts_at, ends_at)
+    pub ends_at: Timestamp,
+    pub blocked_start: Timestamp,            // [starts_at - buffer_before, ends_at + buffer_after)
+    pub blocked_end: Timestamp,
     pub units: NonZeroU32,
 }
+// `Allocation::during()` / `Allocation::blocked()` return the two intervals as `TimeRange`.
 
 #[non_exhaustive]
 pub enum BookingStatus { Confirmed, Cancelled, Completed, NoShow }
@@ -103,15 +106,23 @@ pub struct ServiceConfig {
     pub max_hold_ttl: Duration,       // 60 min
     pub max_allocations: usize,       // 32
     pub max_slot_limit: usize,        // 1000
-    pub max_availability_batch: usize // 500
+    pub max_availability_batch: usize,// 500
+    pub default_page_size: u32,       // 50
+    pub max_page_size: u32            // 200
 }
 
 pub trait Clock: Send + Sync { fn now(&self) -> Timestamp; }   // SystemClock + test clock
+pub trait IdGenerator: Send + Sync { /* resource_id, hold_id, booking_id, event_id */ }
+pub trait QuoteProvider: Send + Sync {
+    async fn quote(&self, request: QuoteRequest) -> Result<QuoteSnapshot, Error>;
+}
 
-pub struct BookingService<S> { /* store: S, clock: Arc<dyn Clock>, config: ServiceConfig */ }
+pub struct BookingService<S> { /* store: S, clock, config, ids, quote_provider */ }
 
 impl<S: Store> BookingService<S> {
     pub fn new(store: S, clock: Arc<dyn Clock>, config: ServiceConfig) -> Self;
+    pub fn with_id_generator(self, ids: Arc<dyn IdGenerator>) -> Self;   // default: UuidV7Generator
+    pub fn with_quote_provider(self, provider: Arc<dyn QuoteProvider>) -> Self;
 
     // Resources and schedules
     pub async fn create_resource(&self, cmd: CreateResource) -> Result<Resource, Error>;
@@ -137,6 +148,7 @@ impl<S: Store> BookingService<S> {
     pub async fn get_booking(&self, tenant: TenantId, id: BookingId) -> Result<Booking, Error>;
     pub async fn list_bookings(&self, filter: BookingFilter) -> Result<Page<Booking>, Error>;
     pub async fn cancel_booking(&self, cmd: CancelBooking) -> Result<Booking, Error>;
+    pub async fn reschedule_booking(&self, cmd: RescheduleBooking) -> Result<Booking, Error>;
     pub async fn complete_booking(&self, tenant: TenantId, id: BookingId) -> Result<Booking, Error>;
     pub async fn mark_no_show(&self, tenant: TenantId, id: BookingId) -> Result<Booking, Error>;
 
@@ -176,6 +188,13 @@ pub struct CancelBooking {
     pub reason: Option<String>,
 }
 
+pub struct RescheduleBooking {
+    pub tenant_id: TenantId,
+    pub booking_id: BookingId,
+    pub allocations: Vec<AllocationRequest>,
+    pub allow_outside_schedule: bool,
+}
+
 pub struct BookingFilter {
     pub tenant_id: TenantId,
     pub resource_id: Option<ResourceId>,       // bookings having an allocation on this resource
@@ -190,8 +209,8 @@ pub struct BookingFilter {
 `(created_at, id)` and is stable under inserts.
 
 Pure helper functions are public too, so products can reuse the math without a store:
-`resolve_schedule_windows(&Schedule, from, to) -> Vec<TimeRange>`,
-`compute_slots(...) -> Vec<Slot>`, `peak_usage(&[Allocation], TimeRange) -> u32`.
+`resolve_schedule_windows(&Schedule, from, to) -> Vec<TimeRange>`, `resolve_windows(...)`,
+`merge_ranges(&mut [TimeRange]) -> Vec<TimeRange>`, `peak_usage(&[AllocationRow], TimeRange) -> u32`.
 
 ## 4. `booking-core` — store port (conceptual)
 
@@ -236,6 +255,8 @@ pub trait StoreTx: Send {
     async fn list_bookings(&mut self, filter: &BookingFilter, page: PageRequest) -> Result<Vec<Booking>, StoreError>;
     async fn set_booking_status(&mut self, tenant: TenantId, id: BookingId, status: BookingStatus,
                                 at: Timestamp, reason: Option<&str>, release_allocations: bool) -> Result<(), StoreError>;
+    async fn deactivate_booking_allocations(&mut self, tenant: TenantId, booking_id: BookingId) -> Result<(), StoreError>;
+    async fn update_booking_reschedule(&mut self, booking: &Booking) -> Result<(), StoreError>;
 
     // Outbox
     async fn append_events(&mut self, events: &[NewEvent]) -> Result<(), StoreError>;
@@ -281,11 +302,13 @@ one place, and every store can be audited against the same orchestration tests.
   "title": "Insufficient capacity",
   "status": 409,
   "code": "insufficient_capacity",
-  "detail": "Resource 0198c3... has only 1 free unit in 2026-07-14T09:00:00Z/2026-07-14T10:00:00Z",
-  "instance": "/v1/holds",
-  "errors": [{ "field": "allocations[0].units", "message": "exceeds capacity" }]
+  "detail": "Resource 0198c3... does not have enough free units for the requested interval."
 }
 ```
+
+Semantic validation errors (`422 validation_error`) also include
+`"errors": [{ "field": "allocations[0].during", "message": "..." }]`; that field is omitted when
+empty.
 
 - **Idempotency**: `POST` on holds, bookings, confirm, cancel and reschedule accepts
   `Idempotency-Key` (1..=255 printable ASCII without spaces). Scope = tenant + concrete
@@ -302,14 +325,19 @@ one place, and every store can be audited against the same orchestration tests.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
 - **OpenAPI**: generated from the handlers with utoipa (`booking_http::openapi()`) and committed as
   `openapi.json`; a test fails if the committed file drifts from the generated document.
-- **Implemented (v0.5.0)** (`crates/booking-http`): all endpoints below, API keys hashed with
-  SHA-256 (`create` and `revoke` CLI), idempotency, problem+json errors, 64 KiB body limit, CLI
+- **Implemented** (`crates/booking-http`): all endpoints below, API keys hashed with SHA-256
+  (`create` and `revoke` CLI), idempotency, problem+json errors, 64 KiB body limit, CLI
   subcommands `bookingd serve`, `bookingd api-key create|revoke` and `bookingd sweep`.
+- **Quotes**: when a `QuoteProvider` is configured, holds and bookings carry an optional opaque
+  `quote` JSON field (omitted when absent). Holds copy their snapshot to the booking on confirm;
+  reschedule recomputes it when a provider is configured.
 
 ### Endpoints
 
 | Method | Path | Purpose | Success |
 |---|---|---|---|
+| `GET` | `/healthz` | Process liveness (no auth) | `200 { "status": "ok" }` |
+| `GET` | `/readyz` | Store reachability (no auth) | `200 { "status": "ready" }` |
 | `POST` | `/v1/resources` | Create resource | `201 Resource` |
 | `GET` | `/v1/resources/{id}` | Get resource | `200 Resource` |
 | `GET` | `/v1/resources?kind=&active=` | List resources (not paginated) | `200 { items: Resource[] }` |
@@ -343,8 +371,9 @@ Content-Type: application/json
 
 {
   "allocations": [
-    { "resource_id": "0198c3a1-...", "starts_at": "2026-07-14T09:00:00+02:00",
-      "ends_at": "2026-07-14T09:45:00+02:00", "units": 1 }
+    { "resource_id": "0198c3a1-...",
+      "during": { "start": "2026-07-14T09:00:00+02:00", "end": "2026-07-14T09:45:00+02:00" },
+      "units": 1 }
   ],
   "ttl_ms": 900000,
   "metadata": { "service_id": "cut-wash", "customer_id": "c_123" }
@@ -356,9 +385,12 @@ HTTP/1.1 201 Created
 
 {
   "id": "0198c3b0-...",
+  "tenant_id": "0198c3a0-...",
   "status": "active",
   "expires_at": "2026-07-14T07:15:00Z",
   "created_at": "2026-07-14T07:00:00Z",
+  "ended_at": null,
+  "confirmed_booking_id": null,
   "allocations": [{
     "resource_id": "0198c3a1-...",
     "starts_at": "2026-07-14T07:00:00Z",
@@ -370,6 +402,9 @@ HTTP/1.1 201 Created
   "metadata": { "service_id": "cut-wash", "customer_id": "c_123" }
 }
 ```
+
+`allocations` in requests take `"during": { "start", "end" }`; stored/returned allocations expose
+the flattened `starts_at` / `ends_at` / `blocked_start` / `blocked_end` instants.
 
 ```http
 POST /v1/holds/0198c3b0-.../confirm
