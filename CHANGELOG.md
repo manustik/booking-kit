@@ -25,6 +25,15 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   flushed on graceful shutdown. Build with `--no-default-features --features store-sqlite` to omit
   the OpenTelemetry dependencies.
 
+### Security / CI
+
+- All GitHub Actions in workflows are pinned to commit SHAs with `persist-credentials: false` and
+  least-privilege permissions; added OpenSSF Scorecard (weekly + `main`, SARIF upload) and
+  Dependency Review workflows.
+- Fuzzing adds `resource_parse_validate` and `availability_sweep` targets (5 targets, 2000 runs
+  each in CI); Criterion benchmarks run in CI in `--quick` mode; `scripts/load-test.mjs` adds a
+  zero-dependency read-path load smoke test of `bookingd` to CI.
+
 ## [1.1.0] - 2026-12-28
 
 Operational controls, optional rate limiting, JSON logs and documentation polish (additive minor
