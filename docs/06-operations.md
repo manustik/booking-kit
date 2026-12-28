@@ -56,13 +56,33 @@ command is safe to run online (short transactions, no table locks beyond row loc
   bookingd_http_responses_total{class="4xx"} 2
   bookingd_http_responses_total{class="5xx"} 0
   bookingd_http_responses_total{class="other"} 0
+  bookingd_http_request_duration_seconds_bucket{le="0.005"} 30
+  ...
+  bookingd_http_request_duration_seconds_bucket{le="+Inf"} 42
+  bookingd_http_request_duration_seconds_sum 0.412000
+  bookingd_http_request_duration_seconds_count 42
   ```
 
   Scrape it from inside the deployment / private network; do not expose `/metrics` publicly.
-- **Logs** — one structured `info` line per request (`http_request`, fields `method`, `path`,
-  `status`, `elapsed_ms`) plus `tracing` warnings/errors for store conflicts and backend failures.
-  Control verbosity with `RUST_LOG` (default `info`).
-- **Health** — `GET /healthz` (process up) for liveness; `GET /readyz` (runs `SELECT 1` against the
+- **Logs** - one structured `info` line per request (`http_request`, fields `request_id`,
+  `trace_id`, `method`, `path`, `status`, `elapsed_ms`) plus `tracing` warnings/errors for store
+  conflicts and backend failures. Control verbosity with `RUST_LOG` (default `info`) and format with
+  `--log-format json` / `LOG_FORMAT=json` (one JSON object per line).
+- **Request and trace correlation** - every response carries `x-request-id`: a client-supplied
+  value (1-128 chars of `A-Za-z0-9._-`) is echoed, otherwise `bookingd` generates a UUID. The same
+  id appears in the request log line. When trace export is enabled, responses also carry a W3C
+  `traceparent` header and log lines include the 32-hex `trace_id`.
+- **OpenTelemetry (optional, OTLP/HTTP)** - set `--otel-endpoint http://collector:4318/v1/traces`
+  (or `BOOKING_OTEL_ENDPOINT`; full URL used verbatim), or the standard
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (verbatim) / `OTEL_EXPORTER_OTLP_ENDPOINT` (base URL,
+  `/v1/traces` appended). Traces are exported as OTLP/HTTP protobuf in batches; the service name is
+  `OTEL_SERVICE_NAME` or `bookingd`. Each HTTP request produces a server span (`http_request` with
+  method, path, status, request id) and each store round trip a child span (`store.query` with
+  `db.system` = `sqlite`/`postgresql` and `db.operation.name`) — no SQL text or request bodies are
+  captured. Export requires the default `otel` Cargo feature of `booking-http`; pending spans are
+  flushed on graceful shutdown. OTLP metrics/logs export and gRPC transport are not included (use
+  Prometheus `/metrics` and stdout logs).
+- **Health** - `GET /healthz` (process up) for liveness; `GET /readyz` (runs `SELECT 1` against the
   store; `503` problem+json when unreachable) for readiness.
 
 ## Tuning
@@ -95,6 +115,7 @@ command is safe to run online (short transactions, no table locks beyond row loc
   | `--rate-limit-rps` | `BOOKING_RATE_LIMIT_RPS` | unset (disabled) |
   | `--rate-limit-burst` | `BOOKING_RATE_LIMIT_BURST` | same as RPS |
   | `--log-format` (global) | `LOG_FORMAT` | `text` (`json` for structured logs) |
+  | `--otel-endpoint` (global) | `BOOKING_OTEL_ENDPOINT` (also `OTEL_*` endpoint vars) | unset (OTLP trace export disabled) |
 
   `bookingd` refuses to start on zero/invalid limits or when the default hold TTL exceeds the
   maximum hold TTL. Embedders can use the same knobs through `ServiceConfig`,
@@ -208,8 +229,12 @@ ceiling.
   that are not already part of your data. Failed operations release the key.
 - **Logs and probes**: `GET /healthz`, `/readyz` and `/metrics` are unauthenticated by design;
   restrict them at the network layer if needed. Set `RUST_LOG` conservatively in production; logs
-  contain method, path (ids in path), status and latency, not request bodies or tokens. Do not log
-  metadata or `QuoteSnapshot` contents.
+  contain request id, trace id (when tracing is enabled), method, path (ids in path), status and
+  latency, not request bodies or tokens. Client-supplied `x-request-id` values are only echoed when
+  they are 1-128 ASCII `A-Za-z0-9._-` characters (otherwise replaced), so they cannot inject log
+  lines or headers. Traces capture span metadata only (no SQL text or bodies); send them to a
+  collector you trust (OTLP/HTTP, TLS per endpoint URL). Do not log metadata or `QuoteSnapshot`
+  contents.
 - **Pricing and metadata are product data**: `QuoteProvider` runs in your process; its snapshot is
   stored/emitted verbatim, so validate it in your adapter if size or content matters.
 
@@ -222,4 +247,7 @@ ceiling.
   the row locks + exclusion constraint coordinate writers.
 - The built-in rate limiter is a per-tenant token bucket (requests/second); there is no
   concurrent-request limiter or quota/billing layer.
-- Traces are not exported over OTLP yet; stdout logs can be structured as JSON (`LOG_FORMAT=json`).
+- OpenTelemetry tracing exports OTLP/HTTP protobuf only (traces only, no OTLP metrics/logs or
+  gRPC transport). Spans cover HTTP requests and store round trips; the exporter uses the SDK's
+  default batching/sampling and does not instrument individual SQL statements. `bookingd` exports
+  one span per request and per store operation, so very chatty workloads produce many spans.

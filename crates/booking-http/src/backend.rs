@@ -2,9 +2,15 @@
 //! store and owns the HTTP-layer tables (`api_keys`, `idempotency_keys`).
 
 use async_trait::async_trait;
-use booking_core::{Store, StoreError, StoreTx, TenantId, Timestamp};
+use booking_core::{
+    Allocation, AllocationOwner, AllocationRow, Booking, BookingFilter, BookingId, BookingStatus,
+    EventSeq, Hold, HoldId, HoldStatus, NewEvent, OutboxEvent, PageRequest, Resource,
+    ResourceFilter, ResourceId, Schedule, Store, StoreError, StoreTx, TenantId, TimeRange,
+    Timestamp,
+};
 use sha2::{Digest, Sha256};
 use sqlx::Row;
+use tracing::Instrument;
 use uuid::Uuid;
 
 #[cfg(feature = "store-postgres")]
@@ -716,23 +722,311 @@ impl Backend {
     }
 }
 
+/// Builds the span for one store round trip (`otel.kind=client`, `db.system`,
+/// `db.operation.name`); created inside the active HTTP span so traces show every SQL call as a
+/// child of the request.
+fn store_span(system: &'static str, operation: &'static str) -> tracing::Span {
+    tracing::info_span!(
+        "store.query",
+        "otel.kind" = "client",
+        "db.system" = system,
+        "db.operation.name" = operation,
+    )
+}
+
+/// Observability decorator around a store transaction; delegates every call unchanged.
+struct TracedTx {
+    inner: Box<dyn StoreTx>,
+    system: &'static str,
+}
+
+#[async_trait]
+impl StoreTx for TracedTx {
+    async fn purge_expired_holds(&mut self, now: Timestamp) -> Result<(), StoreError> {
+        let span = store_span(self.system, "purge_expired_holds");
+        async move { self.inner.purge_expired_holds(now).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn insert_resource(&mut self, resource: &Resource) -> Result<(), StoreError> {
+        let span = store_span(self.system, "insert_resource");
+        async move { self.inner.insert_resource(resource).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn update_resource(&mut self, resource: &Resource) -> Result<(), StoreError> {
+        let span = store_span(self.system, "update_resource");
+        async move { self.inner.update_resource(resource).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn lock_resource(
+        &mut self,
+        tenant: TenantId,
+        id: ResourceId,
+    ) -> Result<Option<Resource>, StoreError> {
+        let span = store_span(self.system, "lock_resource");
+        async move { self.inner.lock_resource(tenant, id).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn get_resource(
+        &mut self,
+        tenant: TenantId,
+        id: ResourceId,
+    ) -> Result<Option<Resource>, StoreError> {
+        let span = store_span(self.system, "get_resource");
+        async move { self.inner.get_resource(tenant, id).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn list_resources(
+        &mut self,
+        filter: &ResourceFilter,
+    ) -> Result<Vec<Resource>, StoreError> {
+        let span = store_span(self.system, "list_resources");
+        async move { self.inner.list_resources(filter).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn put_schedule(
+        &mut self,
+        tenant: TenantId,
+        schedule: &Schedule,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "put_schedule");
+        async move { self.inner.put_schedule(tenant, schedule).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn get_schedule(
+        &mut self,
+        tenant: TenantId,
+        id: ResourceId,
+    ) -> Result<Option<Schedule>, StoreError> {
+        let span = store_span(self.system, "get_schedule");
+        async move { self.inner.get_schedule(tenant, id).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn active_allocations(
+        &mut self,
+        tenant: TenantId,
+        resources: &[ResourceId],
+        range: TimeRange,
+        now: Timestamp,
+    ) -> Result<Vec<AllocationRow>, StoreError> {
+        let span = store_span(self.system, "active_allocations");
+        async move {
+            self.inner
+                .active_allocations(tenant, resources, range, now)
+                .await
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn insert_allocations(
+        &mut self,
+        tenant: TenantId,
+        owner: AllocationOwner,
+        allocations: &[Allocation],
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "insert_allocations");
+        async move {
+            self.inner
+                .insert_allocations(tenant, owner, allocations)
+                .await
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn insert_hold(&mut self, hold: &Hold) -> Result<(), StoreError> {
+        let span = store_span(self.system, "insert_hold");
+        async move { self.inner.insert_hold(hold).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn get_hold(&mut self, tenant: TenantId, id: HoldId) -> Result<Option<Hold>, StoreError> {
+        let span = store_span(self.system, "get_hold");
+        async move { self.inner.get_hold(tenant, id).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn transition_hold(
+        &mut self,
+        tenant: TenantId,
+        id: HoldId,
+        to: HoldStatus,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "transition_hold");
+        async move { self.inner.transition_hold(tenant, id, to, at).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn confirm_hold(
+        &mut self,
+        tenant: TenantId,
+        hold_id: HoldId,
+        booking: &Booking,
+        at: Timestamp,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "confirm_hold");
+        async move { self.inner.confirm_hold(tenant, hold_id, booking, at).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn insert_booking(&mut self, booking: &Booking) -> Result<(), StoreError> {
+        let span = store_span(self.system, "insert_booking");
+        async move { self.inner.insert_booking(booking).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn get_booking(
+        &mut self,
+        tenant: TenantId,
+        id: BookingId,
+    ) -> Result<Option<Booking>, StoreError> {
+        let span = store_span(self.system, "get_booking");
+        async move { self.inner.get_booking(tenant, id).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn list_bookings(
+        &mut self,
+        filter: &BookingFilter,
+        page: PageRequest,
+    ) -> Result<Vec<Booking>, StoreError> {
+        let span = store_span(self.system, "list_bookings");
+        async move { self.inner.list_bookings(filter, page).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn set_booking_status(
+        &mut self,
+        tenant: TenantId,
+        id: BookingId,
+        status: BookingStatus,
+        at: Timestamp,
+        reason: Option<&str>,
+        release_allocations: bool,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "set_booking_status");
+        async move {
+            self.inner
+                .set_booking_status(tenant, id, status, at, reason, release_allocations)
+                .await
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn deactivate_booking_allocations(
+        &mut self,
+        tenant: TenantId,
+        booking_id: BookingId,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "deactivate_booking_allocations");
+        async move {
+            self.inner
+                .deactivate_booking_allocations(tenant, booking_id)
+                .await
+        }
+        .instrument(span)
+        .await
+    }
+
+    async fn update_booking_reschedule(
+        &mut self,
+        tenant: TenantId,
+        booking: &Booking,
+    ) -> Result<(), StoreError> {
+        let span = store_span(self.system, "update_booking_reschedule");
+        async move { self.inner.update_booking_reschedule(tenant, booking).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn append_events(&mut self, events: &[NewEvent]) -> Result<(), StoreError> {
+        let span = store_span(self.system, "append_events");
+        async move { self.inner.append_events(events).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn list_events(
+        &mut self,
+        tenant: TenantId,
+        after: Option<EventSeq>,
+        limit: u32,
+    ) -> Result<Vec<OutboxEvent>, StoreError> {
+        let span = store_span(self.system, "list_events");
+        async move { self.inner.list_events(tenant, after, limit).await }
+            .instrument(span)
+            .await
+    }
+
+    async fn commit(self: Box<Self>) -> Result<(), StoreError> {
+        let span = store_span(self.system, "commit");
+        async move { self.inner.commit().await }
+            .instrument(span)
+            .await
+    }
+
+    async fn rollback(self: Box<Self>) -> Result<(), StoreError> {
+        let span = store_span(self.system, "rollback");
+        async move { self.inner.rollback().await }
+            .instrument(span)
+            .await
+    }
+}
+
 #[async_trait]
 impl Store for Backend {
     async fn begin(&self) -> Result<Box<dyn StoreTx>, StoreError> {
         match self {
             #[cfg(feature = "store-sqlite")]
-            Backend::Sqlite(store) => store.begin().await,
+            Backend::Sqlite(store) => Ok(Box::new(TracedTx {
+                inner: store.begin().await?,
+                system: "sqlite",
+            })),
             #[cfg(feature = "store-postgres")]
-            Backend::Postgres(store) => store.begin().await,
+            Backend::Postgres(store) => Ok(Box::new(TracedTx {
+                inner: store.begin().await?,
+                system: "postgresql",
+            })),
         }
     }
 
     async fn snapshot(&self) -> Result<Box<dyn StoreTx>, StoreError> {
         match self {
             #[cfg(feature = "store-sqlite")]
-            Backend::Sqlite(store) => store.snapshot().await,
+            Backend::Sqlite(store) => Ok(Box::new(TracedTx {
+                inner: store.snapshot().await?,
+                system: "sqlite",
+            })),
             #[cfg(feature = "store-postgres")]
-            Backend::Postgres(store) => store.snapshot().await,
+            Backend::Postgres(store) => Ok(Box::new(TracedTx {
+                inner: store.snapshot().await?,
+                system: "postgresql",
+            })),
         }
     }
 }

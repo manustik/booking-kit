@@ -9,6 +9,22 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Added
+
+- **Request and trace correlation**: every `bookingd` response carries `x-request-id` (safe
+  client-supplied values echoed, otherwise a UUID); structured logs include `request_id` and, with
+  tracing enabled, `trace_id`. Responses carry a W3C `traceparent` header when OTLP trace export is
+  active.
+- **Latency histogram**: `GET /metrics` now exports `bookingd_http_request_duration_seconds`
+  (Prometheus histogram buckets, `_sum`, `_count`) in addition to the request/status counters.
+- **Optional OpenTelemetry tracing (`otel` Cargo feature, default on)**: `bookingd serve
+  --otel-endpoint <url>` / `BOOKING_OTEL_ENDPOINT` or the standard `OTEL_EXPORTER_OTLP_ENDPOINT` /
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` environment variables enable OTLP/HTTP protobuf trace export.
+  Each HTTP request produces an `http_request` server span and each store round trip a child
+  `store.query` span (`db.system`, `db.operation.name`, no SQL text or bodies). Pending spans are
+  flushed on graceful shutdown. Build with `--no-default-features --features store-sqlite` to omit
+  the OpenTelemetry dependencies.
+
 ## [1.1.0] - 2026-12-28
 
 Operational controls, optional rate limiting, JSON logs and documentation polish (additive minor
