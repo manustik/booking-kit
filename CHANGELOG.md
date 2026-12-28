@@ -9,6 +9,17 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Added
+
+- Criterion benchmarks for the pure hot paths of `booking-core` (`crates/booking-core/benches/core.rs`):
+  `peak_usage` (100 / 1,000 / 10,000 rows), `merge_ranges` (same sizes) and
+  `resolve_schedule_windows` (1 month / 12 months in `Europe/Andorra`). Run with
+  `cargo bench -p booking-core --bench core`.
+- `cargo-fuzz` targets in the separate `fuzz/` workspace (`schedule_parse_validate`,
+  `policy_parse_validate`, `allocation_request_parse`) covering JSON parsing, validation,
+  schedule resolution and allocation buffer arithmetic with bounded inputs. Not built by the main
+  workspace; see `fuzz/README.md`.
+
 ### Security
 
 - Bounded per-request schedule resolution (`MAX_SCHEDULE_RESOLUTION_DAYS` = 3660 days) and new
@@ -36,6 +47,7 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   `postgres 16`). macOS (`conformance (macos-latest)`) is available via manual `workflow_dispatch`
   (release checklist) or locally because GitHub-hosted macOS runners can queue for a long time.
 - New `cargo-deny` job (`deny.toml`) checks licenses, advisories, bans and registry sources.
+- New `fuzz` job installs nightly + cargo-fuzz and smoke-runs each fuzz target for 1,000 inputs.
 - `CONTRIBUTING.md` documents the CI jobs.
 
 ## [0.6.0] - 2026-12-28
