@@ -9,6 +9,11 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-28
+
+Operational controls, optional rate limiting, JSON logs and documentation polish (additive minor
+release; no breaking changes).
+
 ### Added
 
 - **`bookingd serve` runtime controls** (all with matching env vars): `--max-hold-ttl-ms`
@@ -343,7 +348,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/manustik/booking-kit/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/manustik/booking-kit/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/manustik/booking-kit/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/manustik/booking-kit/compare/v0.5.0...v0.6.0
