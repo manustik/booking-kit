@@ -302,9 +302,9 @@ one place, and every store can be audited against the same orchestration tests.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
 - **OpenAPI**: generated from the handlers with utoipa (`booking_http::openapi()`) and committed as
   `openapi.json`; a test fails if the committed file drifts from the generated document.
-- **Implemented in v0.3.0** (`crates/booking-http`): all endpoints below, API keys hashed with
-  SHA-256, idempotency, problem+json errors, 64 KiB body limit, CLI subcommands
-  `bookingd serve` and `bookingd api-key create`.
+- **Implemented (v0.5.0)** (`crates/booking-http`): all endpoints below, API keys hashed with
+  SHA-256 (`create` and `revoke` CLI), idempotency, problem+json errors, 64 KiB body limit, CLI
+  subcommands `bookingd serve`, `bookingd api-key create|revoke` and `bookingd sweep`.
 
 ### Endpoints
 
@@ -401,6 +401,7 @@ HTTP/1.1 201 Created
 | `HoldExpired` | 409 | `hold_expired` |
 | `HoldNotActive` | 409 | `hold_not_active` |
 | `InvalidTransition` | 409 | `invalid_transition` |
+| `QuoteRejected` | 422 | `quote_rejected` |
 | `IdempotencyConflict` / `IdempotencyInProgress` | 409 | `idempotency_conflict` / `idempotency_in_progress` |
 | `Store(StoreError)` | 500 / 503 | `internal_error` / `unavailable` |
 | Missing/invalid API key | 401 | `unauthorized` |

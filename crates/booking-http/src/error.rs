@@ -198,6 +198,12 @@ impl From<Error> for ApiError {
                 "Invalid booking transition",
                 format!("Cannot change a booking from {from:?} to {to:?}."),
             ),
+            Error::QuoteRejected(message) => ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "quote_rejected",
+                "Quote rejected",
+                message,
+            ),
             Error::Store(store_error) => match store_error {
                 StoreError::Conflict(message) => {
                     tracing::warn!(error = %message, "store reported a conflict");

@@ -554,6 +554,48 @@ impl Backend {
         Ok(())
     }
 
+    /// Revokes an API key of `tenant`. Returns `true` when a live key was revoked, `false` when
+    /// the key does not exist for that tenant or was already revoked.
+    pub async fn revoke_api_key(
+        &self,
+        tenant: TenantId,
+        key_id: Uuid,
+        now: Timestamp,
+    ) -> Result<bool, StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let rows = sqlx::query(
+                    "UPDATE api_keys SET revoked_at_us = ? \
+                     WHERE id = ? AND tenant_id = ? AND revoked_at_us IS NULL",
+                )
+                .bind(now.as_microsecond())
+                .bind(key_id.to_string())
+                .bind(tenant.to_string())
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?
+                .rows_affected();
+                Ok(rows == 1)
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let rows = sqlx::query(
+                    "UPDATE api_keys SET revoked_at = $1 \
+                     WHERE id = $2 AND tenant_id = $3 AND revoked_at IS NULL",
+                )
+                .bind(pg_ts(now)?)
+                .bind(key_id)
+                .bind(tenant.as_uuid())
+                .execute(store.pool())
+                .await
+                .map_err(db_backend)?
+                .rows_affected();
+                Ok(rows == 1)
+            }
+        }
+    }
+
     /// Maintenance pass:
     /// 1. purges expired holds through a write transaction (marks them `expired` and releases
     ///    their allocations);

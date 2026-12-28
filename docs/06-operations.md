@@ -112,9 +112,9 @@ superuser).
 ## Security checklist
 
 - Terminate TLS in front of `bookingd` (reverse proxy) unless it only listens on a private network.
-- API keys are shown once by `bookingd api-key create`; only SHA-256 hashes are stored. Revoke by
-  deleting the row or setting `revoked_at` (a CLI revoke command is not included yet). Rotate keys
-  by creating a new one and retiring the old one.
+- API keys are shown once by `bookingd api-key create`; only SHA-256 hashes are stored. Revoke them
+  with `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` (immediate effect) or by
+  setting `revoked_at` in the database. Rotate keys by creating a new one and revoking the old one.
 - `GET /healthz`, `/readyz` and `/metrics` are unauthenticated by design; restrict them at the
   network layer if needed.
 - `Idempotency-Key` values and request bodies are stored hashed/verbatim for 24 h in
@@ -128,6 +128,5 @@ superuser).
 
 - In-process metrics are per instance (not aggregated across replicas); use Prometheus to sum them.
 - No built-in rate limiting or `/metrics` authentication; put a reverse proxy in front if exposed.
-- Only a `revoked_at` column exists for API keys; no revoke CLI yet.
 - `bookingd` is single-process; run multiple replicas against the same PostgreSQL database and let
   the row locks + exclusion constraint coordinate writers.

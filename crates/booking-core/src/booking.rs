@@ -2,6 +2,7 @@
 
 use crate::error::{Error, ValidationError};
 use crate::ids::{BookingId, EventId, EventSeq, HoldId, ResourceId, TenantId};
+use crate::pricing::QuoteSnapshot;
 use crate::resource::{ResourcePolicy, policy_duration_ms};
 use crate::time::{TimeRange, add_ms, sub_ms};
 use jiff::Timestamp;
@@ -103,6 +104,9 @@ pub struct Hold {
     pub ended_at: Option<Timestamp>,
     pub confirmed_booking_id: Option<BookingId>,
     pub metadata: Value,
+    /// Opaque snapshot returned by the configured [`crate::QuoteProvider`], if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<QuoteSnapshot>,
 }
 
 impl Hold {
@@ -153,6 +157,10 @@ pub struct Booking {
     pub no_show_at: Option<Timestamp>,
     pub cancel_reason: Option<String>,
     pub metadata: Value,
+    /// Opaque snapshot returned by the configured [`crate::QuoteProvider`], if any. Confirming a
+    /// hold copies its snapshot; rescheduling recomputes it when a provider is configured.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quote: Option<QuoteSnapshot>,
 }
 
 /// Kind of outbox event.

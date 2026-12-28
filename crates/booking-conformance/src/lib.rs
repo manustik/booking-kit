@@ -8,16 +8,18 @@ use std::num::NonZeroU32;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use booking_core::{
     AllocationRequest, AvailabilityQuery, BookingFilter, BookingId, BookingService, BookingStatus,
     CancelBooking, CivilWindow, Clock, ConfirmHold, CreateBooking, CreateHold, CreateResource,
-    Error, EventKind, Hold, HoldStatus, RescheduleBooking, Resource, ResourceId, ResourceKind,
-    ResourcePolicy, Schedule, ScheduleException, ServiceConfig, SetSchedule, SlotQuery, Store,
-    TenantId, TimeRange, Timestamp, UnavailableReason, UpdateResource, Weekday, WeeklyWindow,
-    resolve_schedule_windows,
+    Error, EventId, EventKind, Hold, HoldId, HoldStatus, IdGenerator, QuoteProvider, QuoteRequest,
+    QuoteSnapshot, RescheduleBooking, Resource, ResourceId, ResourceKind, ResourcePolicy, Schedule,
+    ScheduleException, ServiceConfig, SetSchedule, SlotQuery, Store, TenantId, TimeRange,
+    Timestamp, UnavailableReason, UpdateResource, Weekday, WeeklyWindow, resolve_schedule_windows,
 };
 use jiff::civil;
 use serde_json::{Value, json};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const NOW: &str = "2026-07-14T06:00:00Z"; // Tuesday 08:00 in Europe/Andorra (CEST, UTC+2)
 
@@ -176,6 +178,7 @@ where
     availability_queries_and_slots(&factory).await;
     events_and_listing(&factory).await;
     rescheduling_lifecycle(&factory).await;
+    quote_provider_and_id_generator(&factory).await;
     concurrency_no_overbooking(&factory).await;
 }
 
@@ -1996,7 +1999,290 @@ where
 }
 
 // ---------------------------------------------------------------------------------------------
-// 9. Concurrency: never overbook the last unit
+// 9. Extension points: QuoteProvider snapshots and deterministic IdGenerator
+// ---------------------------------------------------------------------------------------------
+
+struct SequentialIdGenerator {
+    counter: AtomicU64,
+}
+
+impl SequentialIdGenerator {
+    fn new() -> Self {
+        Self {
+            counter: AtomicU64::new(1),
+        }
+    }
+
+    fn next(&self) -> String {
+        let value = self.counter.fetch_add(1, Ordering::SeqCst);
+        format!("00000000-0000-7000-8000-{value:012}")
+    }
+}
+
+impl IdGenerator for SequentialIdGenerator {
+    fn resource_id(&self) -> ResourceId {
+        self.next().parse().expect("resource id")
+    }
+
+    fn hold_id(&self) -> HoldId {
+        self.next().parse().expect("hold id")
+    }
+
+    fn booking_id(&self) -> BookingId {
+        self.next().parse().expect("booking id")
+    }
+
+    fn event_id(&self) -> EventId {
+        self.next().parse().expect("event id")
+    }
+}
+
+#[derive(Default)]
+struct TestQuoteProvider {
+    calls: AtomicUsize,
+}
+
+#[async_trait]
+impl QuoteProvider for TestQuoteProvider {
+    async fn quote(&self, request: QuoteRequest) -> Result<QuoteSnapshot, Error> {
+        if request.metadata.get("reject").and_then(Value::as_bool) == Some(true) {
+            return Err(Error::QuoteRejected("rejected by test provider".into()));
+        }
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        Ok(QuoteSnapshot::new(json!({
+            "call": call,
+            "reschedule": request.booking_id.is_some(),
+            "allocation_count": request.allocations.len(),
+            "tenant": request.tenant_id.to_string(),
+            "customer": request.metadata.get("customer").cloned().unwrap_or(Value::Null),
+        })))
+    }
+}
+
+async fn quote_provider_and_id_generator<S, F>(factory: &F)
+where
+    S: Store + Clone + 'static,
+    F: Fn() -> S,
+{
+    let store = factory();
+    let clock = TestClock::new(ts(NOW));
+    let provider = Arc::new(TestQuoteProvider::default());
+    let generator = Arc::new(SequentialIdGenerator::new());
+    let service = BookingService::new(
+        store.clone(),
+        Arc::new(clock.clone()),
+        ServiceConfig::default(),
+    )
+    .with_quote_provider(provider.clone())
+    .with_id_generator(generator.clone());
+    let tenant = tenant_a();
+
+    // 1 -> resource id
+    let resource = service
+        .create_resource(CreateResource {
+            tenant_id: tenant,
+            kind: ResourceKind::new("staff").expect("kind"),
+            name: "Ana".into(),
+            policy: ResourcePolicy::default(),
+            metadata: json!({}),
+        })
+        .await
+        .expect("create resource");
+    assert_eq!(
+        resource.id.to_string(),
+        "00000000-0000-7000-8000-000000000001"
+    );
+    service
+        .set_schedule(SetSchedule {
+            tenant_id: tenant,
+            schedule: workshop_schedule(resource.id, "Europe/Andorra"),
+        })
+        .await
+        .expect("schedule");
+
+    // 2 -> hold id, 3 -> hold.created event id; provider called once.
+    let hold = service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({"customer": "c1"}),
+        })
+        .await
+        .expect("hold with quote");
+    assert_eq!(hold.id.to_string(), "00000000-0000-7000-8000-000000000002");
+    let hold_quote = hold.quote.clone().expect("hold quote snapshot");
+    assert_eq!(hold_quote.value()["call"], 1);
+    assert_eq!(hold_quote.value()["reschedule"], false);
+    assert_eq!(hold_quote.value()["allocation_count"], 1);
+    assert_eq!(hold_quote.value()["customer"], "c1");
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
+
+    // Confirm copies the hold snapshot to the booking; ids continue deterministically:
+    // 4 -> booking id, 5 -> hold.confirmed event id, 6 -> booking.created event id.
+    let held_booking = service
+        .confirm_hold(ConfirmHold {
+            tenant_id: tenant,
+            hold_id: hold.id,
+            metadata: json!({"payment": "pi_1"}),
+        })
+        .await
+        .expect("confirm");
+    assert_eq!(
+        held_booking.id.to_string(),
+        "00000000-0000-7000-8000-000000000004"
+    );
+    assert_eq!(held_booking.quote.as_ref(), Some(&hold_quote));
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        1,
+        "confirm must not re-quote"
+    );
+
+    // Direct booking: provider called again; 7 -> booking id, 8 -> event id.
+    let direct = service
+        .create_booking(CreateBooking {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T08:00:00Z",
+                "2026-07-14T09:00:00Z",
+            )],
+            allow_outside_schedule: false,
+            metadata: json!({"customer": "c2"}),
+        })
+        .await
+        .expect("direct booking with quote");
+    assert_eq!(
+        direct.id.to_string(),
+        "00000000-0000-7000-8000-000000000007"
+    );
+    assert_eq!(direct.quote.as_ref().expect("quote").value()["call"], 2);
+    assert_eq!(
+        direct.quote.as_ref().expect("quote").value()["customer"],
+        "c2"
+    );
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
+
+    // Reschedule recomputes the snapshot when a provider is configured.
+    let rescheduled = service
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: held_booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await
+        .expect("reschedule with quote");
+    let rescheduled_quote = rescheduled.quote.clone().expect("rescheduled quote");
+    assert_eq!(rescheduled_quote.value()["call"], 3);
+    assert_eq!(rescheduled_quote.value()["reschedule"], true);
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 3);
+    let fetched = service
+        .get_booking(tenant, held_booking.id)
+        .await
+        .expect("get rescheduled");
+    assert_eq!(fetched.quote.as_ref(), Some(&rescheduled_quote));
+
+    // Provider rejection aborts the hold: no allocation, no event, call counted.
+    let events_before = service
+        .list_events(tenant, None, 100)
+        .await
+        .expect("events")
+        .len();
+    let rejected = service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T09:00:00Z",
+                "2026-07-14T10:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({"reject": true}),
+        })
+        .await;
+    assert!(
+        matches!(rejected, Err(Error::QuoteRejected(message)) if message == "rejected by test provider")
+    );
+    assert_eq!(
+        provider.calls.load(Ordering::SeqCst),
+        3,
+        "rejected quote is not counted as a quote"
+    );
+    assert_eq!(
+        service
+            .list_events(tenant, None, 100)
+            .await
+            .expect("events")
+            .len(),
+        events_before
+    );
+    let after_rejection = service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T09:00:00Z",
+                "2026-07-14T10:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({"customer": "ok"}),
+        })
+        .await
+        .expect("slot remains free after rejected quote");
+    assert_eq!(
+        after_rejection.quote.as_ref().expect("quote").value()["call"],
+        4
+    );
+    assert_eq!(provider.calls.load(Ordering::SeqCst), 4);
+
+    // Without a provider, new holds/bookings have no quote and reschedule preserves an existing one.
+    let plain = BookingService::new(store, Arc::new(clock), ServiceConfig::default());
+    let plain_hold = plain
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T11:00:00Z",
+                "2026-07-14T12:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("plain hold");
+    assert!(plain_hold.quote.is_none());
+    let preserved = plain
+        .reschedule_booking(RescheduleBooking {
+            tenant_id: tenant,
+            booking_id: held_booking.id,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            allow_outside_schedule: false,
+        })
+        .await
+        .expect("plain reschedule");
+    assert_eq!(preserved.quote.as_ref(), Some(&rescheduled_quote));
+}
+
+// ---------------------------------------------------------------------------------------------
+// 10. Concurrency: never overbook the last unit
 // ---------------------------------------------------------------------------------------------
 
 async fn concurrency_no_overbooking<S, F>(factory: &F)

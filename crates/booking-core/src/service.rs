@@ -9,7 +9,8 @@ use crate::booking::{
     OutboxEvent,
 };
 use crate::error::{Error, StoreError, ValidationError};
-use crate::ids::{BookingId, EventId, EventSeq, HoldId, ResourceId, TenantId};
+use crate::ids::{BookingId, EventSeq, HoldId, IdGenerator, ResourceId, TenantId, UuidV7Generator};
+use crate::pricing::{QuoteProvider, QuoteRequest, QuoteSnapshot};
 use crate::resource::{
     Resource, ResourceFilter, ResourceKind, ResourcePolicy, policy_duration_ms, validate_metadata,
     validate_name,
@@ -157,6 +158,8 @@ pub struct BookingService<S> {
     store: S,
     clock: Arc<dyn Clock>,
     config: ServiceConfig,
+    ids: Arc<dyn IdGenerator>,
+    quote_provider: Option<Arc<dyn QuoteProvider>>,
 }
 
 impl<S: Store> BookingService<S> {
@@ -165,7 +168,23 @@ impl<S: Store> BookingService<S> {
             store,
             clock,
             config,
+            ids: Arc::new(UuidV7Generator),
+            quote_provider: None,
         }
+    }
+
+    /// Replaces the identifier generator (default: time-ordered UUIDv7). Useful for deterministic
+    /// tests and integrations that own their identifier scheme.
+    pub fn with_id_generator(mut self, ids: Arc<dyn IdGenerator>) -> Self {
+        self.ids = ids;
+        self
+    }
+
+    /// Enables pricing snapshots: the provider is called before persisting a hold, a direct
+    /// booking or a reschedule, and its opaque snapshot is stored and emitted with the entity.
+    pub fn with_quote_provider(mut self, provider: Arc<dyn QuoteProvider>) -> Self {
+        self.quote_provider = Some(provider);
+        self
     }
 
     pub fn store(&self) -> &S {
@@ -181,6 +200,45 @@ impl<S: Store> BookingService<S> {
         self.clock.now()
     }
 
+    async fn compute_quote(
+        &self,
+        tenant_id: TenantId,
+        booking_id: Option<BookingId>,
+        allocations: &[AllocationRequest],
+        metadata: &Value,
+    ) -> Result<Option<QuoteSnapshot>, Error> {
+        let Some(provider) = &self.quote_provider else {
+            return Ok(None);
+        };
+        let request = QuoteRequest {
+            tenant_id,
+            booking_id,
+            allocations: allocations.to_vec(),
+            metadata: metadata.clone(),
+        };
+        provider.quote(request).await.map(Some)
+    }
+
+    fn event(
+        &self,
+        tenant_id: TenantId,
+        kind: EventKind,
+        booking_id: Option<BookingId>,
+        hold_id: Option<HoldId>,
+        occurred_at: Timestamp,
+        payload: Value,
+    ) -> NewEvent {
+        NewEvent {
+            id: self.ids.event_id(),
+            tenant_id,
+            kind,
+            booking_id,
+            hold_id,
+            occurred_at,
+            payload,
+        }
+    }
+
     // ----- resources -----------------------------------------------------------------
 
     pub async fn create_resource(&self, cmd: CreateResource) -> Result<Resource, Error> {
@@ -189,7 +247,7 @@ impl<S: Store> BookingService<S> {
         validate_metadata(&cmd.metadata)?;
         let now = self.clock.now();
         let resource = Resource {
-            id: ResourceId::new(),
+            id: self.ids.resource_id(),
             tenant_id: cmd.tenant_id,
             kind: cmd.kind,
             name: cmd.name,
@@ -443,9 +501,15 @@ impl<S: Store> BookingService<S> {
         validate_metadata(&cmd.metadata)?;
         let now = self.clock.now();
         let expires_at = hold_expiry(cmd.ttl, now, &self.config)?;
+        let quote = self
+            .compute_quote(cmd.tenant_id, None, &cmd.allocations, &cmd.metadata)
+            .await?;
         let mut last_conflict: Option<String> = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            match self.try_create_hold(&cmd, now, expires_at).await {
+            match self
+                .try_create_hold(&cmd, now, expires_at, quote.clone())
+                .await
+            {
                 Ok(hold) => return Ok(hold),
                 Err(Error::Store(StoreError::Conflict(message))) => {
                     last_conflict = Some(message);
@@ -461,6 +525,7 @@ impl<S: Store> BookingService<S> {
         cmd: &CreateHold,
         now: Timestamp,
         expires_at: Timestamp,
+        quote: Option<QuoteSnapshot>,
     ) -> Result<Hold, Error> {
         let tenant = cmd.tenant_id;
         let mut tx = self.store.begin().await?;
@@ -478,7 +543,7 @@ impl<S: Store> BookingService<S> {
         ensure_capacity(tx.as_mut(), tenant, &resources, &allocations, now).await?;
 
         let hold = Hold {
-            id: HoldId::new(),
+            id: self.ids.hold_id(),
             tenant_id: tenant,
             status: HoldStatus::Active,
             allocations,
@@ -487,11 +552,12 @@ impl<S: Store> BookingService<S> {
             ended_at: None,
             confirmed_booking_id: None,
             metadata: cmd.metadata.clone(),
+            quote,
         };
         tx.insert_hold(&hold).await?;
         tx.insert_allocations(tenant, AllocationOwner::Hold(hold.id), &hold.allocations)
             .await?;
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             EventKind::HoldCreated,
             None,
@@ -537,7 +603,7 @@ impl<S: Store> BookingService<S> {
         let mut updated = hold;
         updated.status = HoldStatus::Released;
         updated.ended_at = Some(now);
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             EventKind::HoldReleased,
             None,
@@ -595,7 +661,7 @@ impl<S: Store> BookingService<S> {
         }
 
         let booking = Booking {
-            id: BookingId::new(),
+            id: self.ids.booking_id(),
             tenant_id: tenant,
             status: BookingStatus::Confirmed,
             allocations: hold.allocations.clone(),
@@ -606,6 +672,7 @@ impl<S: Store> BookingService<S> {
             no_show_at: None,
             cancel_reason: None,
             metadata: cmd.metadata.clone(),
+            quote: hold.quote.clone(),
         };
         tx.confirm_hold(tenant, hold.id, &booking, now).await?;
 
@@ -614,7 +681,7 @@ impl<S: Store> BookingService<S> {
         updated_hold.ended_at = Some(now);
         updated_hold.confirmed_booking_id = Some(booking.id);
         tx.append_events(&[
-            new_event(
+            self.event(
                 tenant,
                 EventKind::HoldConfirmed,
                 Some(booking.id),
@@ -622,7 +689,7 @@ impl<S: Store> BookingService<S> {
                 now,
                 json!({ "hold": &updated_hold }),
             ),
-            new_event(
+            self.event(
                 tenant,
                 EventKind::BookingCreated,
                 Some(booking.id),
@@ -642,9 +709,12 @@ impl<S: Store> BookingService<S> {
         validate_requests_shape(&cmd.allocations, self.config.max_allocations)?;
         validate_metadata(&cmd.metadata)?;
         let now = self.clock.now();
+        let quote = self
+            .compute_quote(cmd.tenant_id, None, &cmd.allocations, &cmd.metadata)
+            .await?;
         let mut last_conflict: Option<String> = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            match self.try_create_booking(&cmd, now).await {
+            match self.try_create_booking(&cmd, now, quote.clone()).await {
                 Ok(booking) => return Ok(booking),
                 Err(Error::Store(StoreError::Conflict(message))) => {
                     last_conflict = Some(message);
@@ -659,6 +729,7 @@ impl<S: Store> BookingService<S> {
         &self,
         cmd: &CreateBooking,
         now: Timestamp,
+        quote: Option<QuoteSnapshot>,
     ) -> Result<Booking, Error> {
         let tenant = cmd.tenant_id;
         let mut tx = self.store.begin().await?;
@@ -676,7 +747,7 @@ impl<S: Store> BookingService<S> {
         ensure_capacity(tx.as_mut(), tenant, &resources, &allocations, now).await?;
 
         let booking = Booking {
-            id: BookingId::new(),
+            id: self.ids.booking_id(),
             tenant_id: tenant,
             status: BookingStatus::Confirmed,
             allocations,
@@ -687,6 +758,7 @@ impl<S: Store> BookingService<S> {
             no_show_at: None,
             cancel_reason: None,
             metadata: cmd.metadata.clone(),
+            quote,
         };
         tx.insert_booking(&booking).await?;
         tx.insert_allocations(
@@ -695,7 +767,7 @@ impl<S: Store> BookingService<S> {
             &booking.allocations,
         )
         .await?;
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             EventKind::BookingCreated,
             Some(booking.id),
@@ -785,7 +857,7 @@ impl<S: Store> BookingService<S> {
         updated.cancelled_at = Some(now);
         updated.updated_at = now;
         updated.cancel_reason = cmd.reason;
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             EventKind::BookingCancelled,
             Some(updated.id),
@@ -803,10 +875,28 @@ impl<S: Store> BookingService<S> {
     /// inserted in a single transaction; on any failure nothing changes and no event is emitted.
     pub async fn reschedule_booking(&self, cmd: RescheduleBooking) -> Result<Booking, Error> {
         validate_requests_shape(&cmd.allocations, self.config.max_allocations)?;
+        let quote = if self.quote_provider.is_some() {
+            let booking = self.get_booking(cmd.tenant_id, cmd.booking_id).await?;
+            if booking.status != BookingStatus::Confirmed {
+                return Err(Error::InvalidTransition {
+                    from: booking.status,
+                    to: BookingStatus::Confirmed,
+                });
+            }
+            self.compute_quote(
+                cmd.tenant_id,
+                Some(cmd.booking_id),
+                &cmd.allocations,
+                &booking.metadata,
+            )
+            .await?
+        } else {
+            None
+        };
         let now = self.clock.now();
         let mut last_conflict: Option<String> = None;
         for _ in 0..MAX_WRITE_ATTEMPTS {
-            match self.try_reschedule_booking(&cmd, now).await {
+            match self.try_reschedule_booking(&cmd, now, quote.clone()).await {
                 Ok(booking) => return Ok(booking),
                 Err(Error::Store(StoreError::Conflict(message))) => {
                     last_conflict = Some(message);
@@ -821,6 +911,7 @@ impl<S: Store> BookingService<S> {
         &self,
         cmd: &RescheduleBooking,
         now: Timestamp,
+        quote: Option<QuoteSnapshot>,
     ) -> Result<Booking, Error> {
         let tenant = cmd.tenant_id;
         let mut tx = self.store.begin().await?;
@@ -857,8 +948,9 @@ impl<S: Store> BookingService<S> {
         let mut updated = booking;
         updated.allocations = allocations;
         updated.updated_at = now;
+        updated.quote = quote.or_else(|| updated.quote.clone());
         tx.update_booking_reschedule(tenant, &updated).await?;
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             EventKind::BookingRescheduled,
             Some(updated.id),
@@ -920,7 +1012,7 @@ impl<S: Store> BookingService<S> {
             }
             _ => unreachable!("finish_booking only targets completed or no_show"),
         };
-        tx.append_events(&[new_event(
+        tx.append_events(&[self.event(
             tenant,
             kind,
             Some(updated.id),
@@ -961,25 +1053,6 @@ fn conflict_error(last_conflict: Option<String>) -> Error {
     Error::Store(StoreError::Conflict(
         last_conflict.unwrap_or_else(|| "allocation conflict".to_string()),
     ))
-}
-
-fn new_event(
-    tenant_id: TenantId,
-    kind: EventKind,
-    booking_id: Option<BookingId>,
-    hold_id: Option<HoldId>,
-    occurred_at: Timestamp,
-    payload: Value,
-) -> NewEvent {
-    NewEvent {
-        id: EventId::new(),
-        tenant_id,
-        kind,
-        booking_id,
-        hold_id,
-        occurred_at,
-        payload,
-    }
 }
 
 fn validate_requests_shape(

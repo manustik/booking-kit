@@ -1,9 +1,13 @@
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use booking_core::{BookingService, Clock, ServiceConfig, TenantId, Timestamp};
+use booking_core::{
+    BookingService, Clock, Error as CoreError, QuoteProvider, QuoteRequest, QuoteSnapshot,
+    ServiceConfig, TenantId, Timestamp,
+};
 use booking_http::{Backend, build_router};
 use http_body_util::BodyExt;
 use serde_json::{Value, json};
@@ -48,6 +52,28 @@ struct TestApp {
 const NOW: &str = "2026-07-14T06:00:00Z"; // Tuesday 08:00 Europe/Andorra (CEST)
 
 async fn test_app() -> TestApp {
+    test_app_inner(None).await
+}
+
+struct FixedQuoteProvider;
+
+#[async_trait]
+impl QuoteProvider for FixedQuoteProvider {
+    async fn quote(&self, request: QuoteRequest) -> Result<QuoteSnapshot, CoreError> {
+        if request.metadata.get("reject").and_then(Value::as_bool) == Some(true) {
+            return Err(CoreError::QuoteRejected("no price for this request".into()));
+        }
+        let base = i64::try_from(request.allocations.len()).unwrap_or(0) * 1500;
+        let amount = base + if request.booking_id.is_some() { 100 } else { 0 };
+        Ok(QuoteSnapshot::new(json!({
+            "currency": "EUR",
+            "amount_cents": amount,
+            "reschedule": request.booking_id.is_some()
+        })))
+    }
+}
+
+async fn test_app_inner(provider: Option<Arc<dyn QuoteProvider>>) -> TestApp {
     let dir = tempfile::tempdir().expect("tempdir");
     let db_path = dir.path().join("booking.sqlite");
     let backend = Backend::connect(db_path.to_str().expect("utf8 path"))
@@ -68,11 +94,14 @@ async fn test_app() -> TestApp {
         .create_api_key(tenant_b, Some("test-b"), clock.now())
         .await
         .expect("key b");
-    let service = BookingService::new(
+    let mut service = BookingService::new(
         backend.clone(),
         Arc::new(clock.clone()),
         ServiceConfig::default(),
     );
+    if let Some(provider) = provider {
+        service = service.with_quote_provider(provider);
+    }
     let router = build_router(service);
     TestApp {
         _dir: dir,
@@ -1730,6 +1759,150 @@ async fn reschedule_soft_delete_and_metrics() {
         metric_value(text2, "bookingd_http_requests_total "),
         first_total + 2
     );
+}
+
+#[tokio::test]
+async fn quote_provider_snapshots_over_http() {
+    let app = test_app_inner(Some(Arc::new(FixedQuoteProvider))).await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+
+    // Hold: quote computed and stored.
+    let hold = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({
+                "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+                "metadata": {"customer": "c1"}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(hold.status, StatusCode::CREATED, "{:?}", hold.body);
+    assert_eq!(
+        hold.body["quote"],
+        json!({"currency": "EUR", "amount_cents": 1500, "reschedule": false})
+    );
+    let hold_id = hold.body["id"].as_str().unwrap().to_string();
+
+    // Confirm carries the hold snapshot to the booking.
+    let confirmed = send(
+        &app,
+        json_request(
+            Method::POST,
+            &format!("/v1/holds/{hold_id}/confirm"),
+            Some(&token),
+            &[],
+            json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        confirmed.status,
+        StatusCode::CREATED,
+        "{:?}",
+        confirmed.body
+    );
+    assert_eq!(confirmed.body["quote"], hold.body["quote"]);
+    let booking_id = confirmed.body["id"].as_str().unwrap().to_string();
+
+    // Reschedule recomputes the snapshot (amount changes and reschedule=true).
+    let rescheduled = send(
+        &app,
+        json_request(
+            Method::POST,
+            &format!("/v1/bookings/{booking_id}/reschedule"),
+            Some(&token),
+            &[],
+            json!({"allocations": [allocation(&resource_id, "2026-07-14T08:00:00Z", "2026-07-14T09:00:00Z")]}),
+        ),
+    )
+    .await;
+    assert_eq!(rescheduled.status, StatusCode::OK, "{:?}", rescheduled.body);
+    assert_eq!(
+        rescheduled.body["quote"],
+        json!({"currency": "EUR", "amount_cents": 1600, "reschedule": true})
+    );
+
+    let fetched = send(
+        &app,
+        request(
+            Method::GET,
+            &format!("/v1/bookings/{booking_id}"),
+            Some(&token),
+            &[],
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(fetched.body["quote"], rescheduled.body["quote"]);
+
+    // The reschedule event payload carries the new quote snapshot.
+    let events = send(
+        &app,
+        request(Method::GET, "/v1/events", Some(&token), &[], None),
+    )
+    .await;
+    let rescheduled_event = events.body["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|event| event["kind"] == "booking.rescheduled")
+        .expect("rescheduled event");
+    assert_eq!(
+        rescheduled_event["payload"]["booking"]["quote"],
+        rescheduled.body["quote"]
+    );
+
+    // Provider rejection maps to 422 quote_rejected and persists nothing.
+    let rejected = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/holds",
+            Some(&token),
+            &[],
+            json!({
+                "allocations": [allocation(&resource_id, "2026-07-14T11:00:00Z", "2026-07-14T12:00:00Z")],
+                "metadata": {"reject": true}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        rejected.status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "{:?}",
+        rejected.body
+    );
+    assert_eq!(rejected.code(), "quote_rejected");
+    assert!(
+        rejected.body["detail"]
+            .as_str()
+            .unwrap()
+            .contains("no price")
+    );
+
+    let availability = send(
+        &app,
+        json_request(
+            Method::POST,
+            "/v1/availability/check",
+            Some(&token),
+            &[],
+            json!({"items": [{
+                "resource_id": resource_id,
+                "during": {"start": "2026-07-14T11:00:00Z", "end": "2026-07-14T12:00:00Z"},
+                "units": 1
+            }]}),
+        ),
+    )
+    .await;
+    assert_eq!(availability.body["results"][0]["available"], true);
 }
 
 #[tokio::test]

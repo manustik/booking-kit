@@ -13,6 +13,7 @@ mod availability;
 mod booking;
 mod error;
 mod ids;
+mod pricing;
 mod resource;
 mod schedule;
 mod serde_util;
@@ -29,10 +30,13 @@ pub use booking::{
     OutboxEvent,
 };
 pub use error::{Error, StoreError, ValidationError};
-pub use ids::{BookingId, EventId, EventSeq, HoldId, ResourceId, TenantId};
+pub use ids::{
+    BookingId, EventId, EventSeq, HoldId, IdGenerator, ResourceId, TenantId, UuidV7Generator,
+};
 /// Re-exported so stores and embedders can name the timestamp type without a direct `jiff`
 /// dependency.
 pub use jiff::Timestamp;
+pub use pricing::{QuoteProvider, QuoteRequest, QuoteSnapshot};
 pub use resource::{
     MAX_CAPACITY, MAX_KIND_BYTES, MAX_METADATA_BYTES, MAX_RESOURCE_NAME_CHARS, Resource,
     ResourceFilter, ResourceKind, ResourcePolicy,

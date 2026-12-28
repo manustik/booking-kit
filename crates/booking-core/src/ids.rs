@@ -100,3 +100,33 @@ impl fmt::Display for EventSeq {
         self.0.fmt(f)
     }
 }
+
+/// Source of entity identifiers. Inject a deterministic generator in tests.
+pub trait IdGenerator: Send + Sync {
+    fn resource_id(&self) -> ResourceId;
+    fn hold_id(&self) -> HoldId;
+    fn booking_id(&self) -> BookingId;
+    fn event_id(&self) -> EventId;
+}
+
+/// Default generator: time-ordered UUIDv7.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct UuidV7Generator;
+
+impl IdGenerator for UuidV7Generator {
+    fn resource_id(&self) -> ResourceId {
+        ResourceId::new()
+    }
+
+    fn hold_id(&self) -> HoldId {
+        HoldId::new()
+    }
+
+    fn booking_id(&self) -> BookingId {
+        BookingId::new()
+    }
+
+    fn event_id(&self) -> EventId {
+        EventId::new()
+    }
+}

@@ -76,6 +76,9 @@ pub enum Error {
         to: BookingStatus,
     },
 
+    #[error("quote rejected: {0}")]
+    QuoteRejected(String),
+
     #[error(transparent)]
     Store(#[from] StoreError),
 }
