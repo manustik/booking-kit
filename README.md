@@ -2,7 +2,7 @@
 
 **Headless, storage-agnostic booking kernel for any resource that can be reserved.**
 
-[![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
+[![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/booking-core.svg)](https://crates.io/crates/booking-core)
 [![docs.rs](https://img.shields.io/docsrs/booking-core)](https://docs.rs/booking-core)
 [![docs](https://img.shields.io/badge/docs-mdBook-0f766e.svg)](https://manustik.github.io/booking-kit/)
