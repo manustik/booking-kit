@@ -13,13 +13,28 @@ ignore = []
 version = 2
 # Permissive licenses compatible with Apache-2.0. Copyleft licenses are not allowed in the
 # default dependency graph.
-allow = ["Apache-2.0", "MIT", "Unlicense", "Unicode-3.0", "Zlib", "BSD-2-Clause", "BSD-3-Clause", "ISC"]
+# CDLA-Permissive-2.0 is the permissive data license of the Mozilla CA root store
+# (`webpki-roots`, pulled in by sqlx's rustls TLS feature).
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unlicense",
+    "Unicode-3.0",
+    "Zlib",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "CDLA-Permissive-2.0",
+]
 confidence-threshold = 0.93
 exceptions = []
 
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Path-only dev-dependencies (e.g. `booking-conformance`) are stripped when packaging; they are
+# workspace test helpers and intentionally have no registry version.
+allow-wildcard-paths = true
 highlight = "all"
 deny = []
 skip = []
