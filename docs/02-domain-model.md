@@ -109,12 +109,13 @@ Schedule
 
 ## 5. Allocations, capacity and blocked intervals
 
-**Input (`AllocationRequest`)**: `resource_id`, `starts_at`, `ends_at`, `units` (default `1`).
+**Input (`AllocationRequest`)**: `resource_id`, `during` (`start`, `end`), `units` (default `1`).
 
-**Stored allocation** keeps both intervals:
+**Stored allocation** keeps both intervals as instants:
 
-- `actual = [starts_at, ends_at)` — what the customer sees and what must fit in the schedule.
-- `blocked = [starts_at − buffer_before, ends_at + buffer_after)` — what consumes capacity.
+- `actual = [starts_at, ends_at)` - what the customer sees and what must fit in the schedule.
+- `blocked = [blocked_start, blocked_end) = [starts_at - buffer_before, ends_at + buffer_after)` -
+  what consumes capacity.
   Buffers come from the resource policy **at write time** and are snapshotted. Later policy changes
   do not retroactively move existing blocks (a candidate booking uses the current policy buffers).
 
