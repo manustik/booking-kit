@@ -19,6 +19,9 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 - `docs-site/` mdBook (0.5.4) project and `.github/workflows/docs.yml`: the `docs/` guides are
   published as a searchable docs site on GitHub Pages (<https://manustik.github.io/booking-kit/>),
   built on PRs touching docs and deployed on pushes to `main`.
+- Companion service in a separate repository: <https://github.com/manustik/booking-kit-companion>
+  (Go 1.24+, no third-party modules) consumes `GET /v1/events` for reminders, HMAC-signed webhooks
+  with retries/DLQ, an iCal feed and an admin API; README and roadmap link to it.
 
 ### Changed
 

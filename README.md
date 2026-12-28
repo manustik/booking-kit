@@ -182,6 +182,14 @@ It walks through slot search, a 10-minute hold, confirmation, cancellation, the 
 the outbox feed. Data and the demo API key are temporary and removed on exit. See
 [`demo/README.md`](demo/README.md).
 
+## Companion service
+
+[`booking-kit-companion`](https://github.com/manustik/booking-kit-companion) is a small,
+zero-dependency Go service that consumes the outbox over HTTP: pre-booking reminders, signed
+webhooks with exponential-backoff retries and a dead-letter queue, an iCal feed of confirmed
+bookings and a JSON admin API. It lives in its own repository and is optional — `bookingd` does
+not depend on it.
+
 ## Verify locally
 
 ```sh

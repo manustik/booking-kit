@@ -80,6 +80,8 @@ different businesses.
 ## Links
 
 - Source, issues and discussions: <https://github.com/manustik/booking-kit>
+- Companion service (Go; reminders, signed webhooks with DLQ, iCal feed): <https://github.com/manustik/booking-kit-companion>
+- Reference demo: <https://github.com/manustik/booking-kit/tree/main/demo>
 - Crates: <https://crates.io/crates/booking-core>
 - API reference: <https://docs.rs/booking-core>
 - License: Apache-2.0

@@ -217,8 +217,8 @@ Delivered:
 - **Docs:** migration guide `docs/08-migration.md`, stable API docs, operations security and
   limits tables, vertical guide, updated README/roadmap/CHANGELOG.
 
-Delivered after 1.0 (see below): reference demo app and mdBook docs site. Still deferred:
-WebSocket/SSE dashboard, plugin crate layout, release-plz/cargo-release automation.
+Delivered after 1.0 (see below): reference demo app, mdBook docs site and the Go companion. Still
+deferred: WebSocket/SSE dashboard, plugin crate layout, release-plz/cargo-release automation.
 
 ### After v1.0 - Adoption and ecosystem
 
@@ -227,13 +227,21 @@ WebSocket/SSE dashboard, plugin crate layout, release-plz/cargo-release automati
   `--smoke` check in CI). Delivered.
 - Docs site: mdBook (`docs-site/`, mdBook 0.5.4) built and deployed to GitHub Pages by
   `.github/workflows/docs.yml` at <https://manustik.github.io/booking-kit/>. Delivered.
-- Go companion below: next.
+- Go companion: <https://github.com/manustik/booking-kit-companion>. Delivered.
 
-### After v1.0 - Go companion (separate repo)
+### After v1.0 - Go companion (separate repo) - **implemented**
 
 A deliberately small Go project consuming `booking-kit` events: reminder scheduling, signed
 outbound webhooks with retries/backoff/DLQ, iCal feed export. Chosen for Go practice and because it
 is a real automation pain; not part of the Rust kernel.
+
+Delivered at <https://github.com/manustik/booking-kit-companion> (Go 1.24+, no third-party Go
+modules): cursor-based polling of `GET /v1/events` with persisted state; 24h/1h reminders with
+cancel/reschedule handling; HMAC-SHA256 signed webhooks with exponential backoff, dead-letter queue
+and `POST /api/dlq/{id}/retry`; RFC 5545 iCal feed of confirmed bookings; JSON admin API with
+optional bearer tokens; JSON atomic state file; unit tests with `-race`, CI on Go 1.24 and stable,
+and an end-to-end run against `bookingd` (events, signed webhooks, injected failure → DLQ → retry,
+iCal).
 
 ## 3. Versioning and release process
 
