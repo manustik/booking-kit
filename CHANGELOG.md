@@ -9,6 +9,10 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-28
+
+Documentation, adoption and metadata release; no runtime or API changes.
+
 ### Added
 
 - `demo/`: reference product demo - a static salon booking UI (HTML/CSS/JS, no build step) plus a
@@ -29,8 +33,7 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   the opt-in macOS conformance job unless `macos=true`, so they do not block on GitHub-hosted
   macOS runner queueing (the macOS job also still runs locally on a Mac).
 - Added crates.io metadata (`homepage`, `documentation`, `keywords`, `categories`) to the five
-  published crates and crates.io/docs.rs/MSRV badges to the README (metadata takes effect on the
-  next publish; crates.io `1.0.0` stays as published).
+  published crates and crates.io/docs.rs/MSRV badges to the README.
 - Repository rules on `main` now require every CI job (`ci`, `msrv`, both `conformance` OS jobs,
   `postgres` 15/16/17, `cargo-deny`, `fuzz`, `docker`); docs updated.
 
@@ -323,7 +326,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/manustik/booking-kit/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/manustik/booking-kit/compare/v0.6.0...v1.0.0
 [0.6.0]: https://github.com/manustik/booking-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/manustik/booking-kit/compare/v0.4.1...v0.5.0
