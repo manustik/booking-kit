@@ -5,6 +5,7 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/booking-core.svg)](https://crates.io/crates/booking-core)
 [![docs.rs](https://img.shields.io/docsrs/booking-core)](https://docs.rs/booking-core)
+[![docs](https://img.shields.io/badge/docs-mdBook-0f766e.svg)](https://manustik.github.io/booking-kit/)
 [![MSRV](https://img.shields.io/badge/MSRV-1.94-blue.svg)](#workspace)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
@@ -192,6 +193,7 @@ cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
+mdbook build docs-site          # requires mdBook 0.5.4; output is gitignored in docs-site/book
 
 # Contract check / regeneration:
 cargo test -p booking-http --test api openapi_document_matches_committed_contract
@@ -204,7 +206,11 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
   cargo test -p booking-http --features store-postgres --locked
 ```
 
-## Design docs
+## Documentation
+
+The guides in `docs/` are also published as a searchable mdBook site:
+**<https://manustik.github.io/booking-kit/>** (built from `docs-site/` and deployed to GitHub Pages
+on every push to `main`).
 
 1. [Scope and non-goals](docs/01-scope.md)
 2. [Domain model](docs/02-domain-model.md)

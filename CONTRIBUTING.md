@@ -76,6 +76,7 @@ cargo test -p booking-http --locked
 cargo test -p booking-http --features store-postgres --no-run --locked
 cargo build -p booking-http --locked && node demo/run.mjs --smoke   # demo stack smoke test
 cargo doc --no-deps --workspace --locked --open
+mdbook build docs-site                               # docs site (mdBook 0.5.4); output gitignored
 cargo bench -p booking-core --bench core            # Criterion benchmarks (release build)
 cargo bench -p booking-core --bench core -- --quick # fast smoke run
 
@@ -144,6 +145,10 @@ CI jobs in `.github/workflows/ci.yml`:
 | `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 1,000 inputs (`fuzz/`, see below). |
 | `docker` | Builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
 
+The separate `.github/workflows/docs.yml` workflow builds the mdBook site from `docs-site/` on PRs
+that touch docs and deploys it to GitHub Pages on pushes to `main`. Entries in `docs/*.md` are
+included verbatim by wrapper chapters in `docs-site/src/`, so edit the files under `docs/`.
+
 ## Repository layout
 
 | Path | What goes there |
@@ -156,6 +161,7 @@ CI jobs in `.github/workflows/ci.yml`:
 | `demo/` | Reference product demo: static salon UI + zero-dependency Node launcher over `bookingd` (not published; see `demo/README.md`). |
 | `fuzz/` | cargo-fuzz workspace (excluded from the main workspace; nightly only). |
 | `docs/` | Design, API, operations and migration docs. Proposals that change architecture start here or in an issue. |
+| `docs-site/` | mdBook wrapper (`book.toml`, `src/SUMMARY.md`, landing page and `{{#include}}` chapter files) that publishes `docs/` to GitHub Pages. |
 
 ## Adding or changing a store
 

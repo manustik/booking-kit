@@ -1,0 +1,17 @@
+[book]
+title = "booking-kit"
+description = "Headless, storage-agnostic booking kernel for any resource that can be reserved."
+authors = ["manustik"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+site-url = "/booking-kit/"
+git-repository-url = "https://github.com/manustik/booking-kit"
+edit-url-template = "https://github.com/manustik/booking-kit/edit/main/docs-site/src/{path}"
+default-theme = "rust"
+preferred-dark-theme = "navy"

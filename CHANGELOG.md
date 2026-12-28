@@ -11,11 +11,14 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ### Added
 
-- `demo/`: reference product demo — a static salon booking UI (HTML/CSS/JS, no build step) plus a
+- `demo/`: reference product demo - a static salon booking UI (HTML/CSS/JS, no build step) plus a
   zero-dependency Node launcher (`node demo/run.mjs`) that runs `bookingd` on an ephemeral SQLite
   database, seeds two stylists and proxies `/v1` same-origin. Covers slot search, 10-minute hold,
   confirm/release, cancel, bookings list and outbox feed; `--smoke` runs the full flow headlessly
   in CI. See `demo/README.md`.
+- `docs-site/` mdBook (0.5.4) project and `.github/workflows/docs.yml`: the `docs/` guides are
+  published as a searchable docs site on GitHub Pages (<https://manustik.github.io/booking-kit/>),
+  built on PRs touching docs and deployed on pushes to `main`.
 
 ### Changed
 
