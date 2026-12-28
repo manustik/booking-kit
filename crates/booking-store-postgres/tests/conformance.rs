@@ -22,7 +22,8 @@ async fn fresh_store(base_url: &str) -> PostgresStore {
         .execute(&admin_pool)
         .await
         .expect("install btree_gist");
-    sqlx::query(&format!("create schema {schema}"))
+    // `schema` is generated from this process id and a numeric counter, never from external input.
+    sqlx::query(sqlx::AssertSqlSafe(format!("create schema {schema}")))
         .execute(&admin_pool)
         .await
         .expect("create test schema");

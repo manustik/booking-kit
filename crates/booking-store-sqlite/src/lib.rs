@@ -343,6 +343,8 @@ async fn load_allocations(
     } else {
         ""
     };
+    // `owner_column` and `active_filter` are static fragments chosen in this crate; every value
+    // from a request is bound as a parameter below.
     let sql = format!(
         "SELECT resource_id, starts_at_us, ends_at_us, blocked_start_us, blocked_end_us, COUNT(*) AS units \
          FROM resource_allocations \
@@ -350,7 +352,7 @@ async fn load_allocations(
          GROUP BY allocation_index, resource_id \
          ORDER BY allocation_index"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(tenant.to_string())
         .bind(owner_id)
         .fetch_all(conn)
@@ -563,7 +565,7 @@ impl StoreTx for SqliteTx {
         let tx = self.tx()?;
         let sql =
             format!("SELECT {RESOURCE_COLUMNS} FROM resources WHERE id = ? AND tenant_id = ?");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id.to_string())
             .bind(tenant.to_string())
             .fetch_optional(&mut **tx)
@@ -584,7 +586,7 @@ impl StoreTx for SqliteTx {
              WHERE tenant_id = ? AND (? IS NULL OR kind = ?) AND (? IS NULL OR active = ?) \
              ORDER BY created_at_us ASC, id ASC"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(filter.tenant_id.to_string())
             .bind(kind.as_deref())
             .bind(kind.as_deref())
@@ -762,7 +764,7 @@ impl StoreTx for SqliteTx {
                AND a.blocked_start_us < ? AND a.blocked_end_us > ?"
         );
         let tx = self.tx()?;
-        let mut query = sqlx::query(&sql).bind(tenant.to_string());
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql)).bind(tenant.to_string());
         for resource in resources {
             query = query.bind(resource.to_string());
         }
@@ -890,7 +892,7 @@ impl StoreTx for SqliteTx {
         let tx = self.tx()?;
         let sql = format!("SELECT {HOLD_COLUMNS} FROM holds WHERE id = ? AND tenant_id = ?");
         let id_s = id.to_string();
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&id_s)
             .bind(tenant.to_string())
             .fetch_optional(&mut **tx)
@@ -992,7 +994,7 @@ impl StoreTx for SqliteTx {
         let tx = self.tx()?;
         let sql = format!("SELECT {BOOKING_COLUMNS} FROM bookings WHERE id = ? AND tenant_id = ?");
         let id_s = id.to_string();
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&id_s)
             .bind(tenant.to_string())
             .fetch_optional(&mut **tx)
