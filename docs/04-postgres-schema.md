@@ -83,6 +83,7 @@ create table holds (
   ended_at              timestamptz,
   confirmed_booking_id  uuid,
   metadata              jsonb not null default '{}'::jsonb,
+  quote                 jsonb,                 -- 0002_quotes.sql: opaque QuoteProvider snapshot
   check (status <> 'confirmed' or confirmed_booking_id is not null),
   check (jsonb_typeof(metadata) = 'object')
 );
@@ -101,6 +102,7 @@ create table bookings (
   no_show_at     timestamptz,
   cancel_reason  text,
   metadata       jsonb not null default '{}'::jsonb,
+  quote          jsonb,                        -- 0002_quotes.sql: opaque QuoteProvider snapshot
   check (jsonb_typeof(metadata) = 'object')
 );
 
@@ -378,9 +380,11 @@ and updates the row in the same transaction as the mutation whenever possible.
   with an index on `(resource_id, blocked_start_us, blocked_end_us) where active = 1`.
 - Ranges are half-open everywhere: overlap test is
   `blocked_start_us < :end AND blocked_end_us > :start`.
-- V1 schema lives in `crates/booking-store-sqlite/migrations/0001_init.sql` (embedded via
-  `sqlx::migrate!`); STRICT tables and CHECK constraints mirror the Rust validation. Rows are
-  grouped into allocations with `allocation_index` (same as PostgreSQL).
+- V1 schema lives in `crates/booking-store-sqlite/migrations/0001_init.sql`; `0002_quotes.sql`
+  adds nullable `quote` TEXT columns (JSON validated) to `holds` and `bookings` (embedded via
+  `sqlx::migrate!`; PostgreSQL has the equivalent `0002_quotes.sql` with `jsonb`). STRICT tables and
+  CHECK constraints mirror the Rust validation. Rows are grouped into allocations with
+  `allocation_index` (same as PostgreSQL).
 - The conformance test suite (`booking-conformance`) runs against memory, SQLite and PostgreSQL
   and includes the DST cases and the parallel-booking race test.
 - PostgreSQL tests use an isolated schema per store instance (`TEST_DATABASE_URL`); `btree_gist`

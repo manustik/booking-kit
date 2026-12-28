@@ -5,11 +5,11 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.4.1 implemented: `booking-core`, the three stores (memory,
+> Status: **early development** — v0.5.0 implemented: `booking-core`, the three stores (memory,
 > SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd` HTTP server
-> (`booking-http`) with rescheduling, soft-delete, Prometheus metrics and maintenance sweep. Next:
-> extension hooks, vertical examples and publishing (see
-> [`docs/05-roadmap.md`](docs/05-roadmap.md)).
+> (`booking-http`) with rescheduling, soft-delete, Prometheus metrics, maintenance sweep and
+> extension points (`QuoteProvider` snapshots, pluggable `IdGenerator`, API-key revocation).
+> Next: vertical examples and hardening (see [`docs/05-roadmap.md`](docs/05-roadmap.md)).
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
 repetitive part of every booking product: deciding **when a resource is free**, **holding it while
@@ -31,9 +31,11 @@ for a time interval*.
 - Outbox events for downstream automations (reminders, notifications, webhooks)
 - Stores: in-memory (reference), SQLite (single binary, WAL, serialized writers), PostgreSQL
   (production: row locks + `EXCLUDE USING gist` against overbooking)
-- Reference HTTP server `bookingd` (`booking-http`): axum, OpenAPI, bearer API keys, idempotent
-  mutations, atomic rescheduling, soft-delete, Prometheus `/metrics`, structured request logs,
-  `bookingd sweep` maintenance, Docker image + Compose file
+- Reference HTTP server `bookingd` (`booking-http`): axum, OpenAPI, bearer API keys (create and
+  revoke CLI), idempotent mutations, atomic rescheduling, soft-delete, Prometheus `/metrics`,
+  structured request logs, `bookingd sweep` maintenance, Docker image + Compose file
+- Extension points: `QuoteProvider` (opaque pricing snapshot stored on holds/bookings/events) and
+  pluggable `IdGenerator`/`Clock` for deterministic integrations and tests
 
 ## What it is not
 
@@ -45,12 +47,12 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.4.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.4.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.4.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.4.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.4.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.4.0 |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.5.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.5.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v0.5.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.5.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.5.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.5.0 |
 
 ## Quick look (library)
 

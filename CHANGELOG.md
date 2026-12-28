@@ -9,6 +9,40 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-28
+
+Extension points: pricing snapshots, deterministic identifiers and API-key revocation.
+
+### Added
+
+- **`QuoteProvider` pricing hook** (`booking-core::pricing`): `QuoteProvider` trait,
+  `QuoteRequest { tenant_id, booking_id, allocations, metadata }` and opaque
+  `QuoteSnapshot(serde_json::Value)`. Enabled with `BookingService::with_quote_provider`.
+  - Called before persisting a hold, a direct booking or a reschedule; the snapshot is stored on
+    `Hold.quote` / `Booking.quote` (omitted from JSON when absent) and included in outbox event
+    payloads and HTTP responses.
+  - Confirming a hold copies its snapshot to the booking; rescheduling recomputes it when a
+    provider is configured and preserves the previous snapshot otherwise.
+  - `Error::QuoteRejected(String)` aborts the operation without persisting anything or emitting
+    events; HTTP maps it to `422 quote_rejected`.
+- **Pluggable identifiers**: `IdGenerator` trait (`resource_id`, `hold_id`, `booking_id`,
+  `event_id`) with default `UuidV7Generator`; `BookingService::with_id_generator` for deterministic
+  tests/integrations. Clock injection was already available via `Clock`.
+- **API-key revocation**: `Backend::revoke_api_key(tenant, key_id, now)` and
+  `bookingd api-key revoke --tenant <uuid> --id <uuid>`; revoked keys stop authenticating
+  immediately.
+- **Migrations** `0002_quotes.sql` for SQLite (`quote` TEXT JSON) and PostgreSQL (`quote` jsonb) on
+  `holds` and `bookings`.
+- Tests: conformance scenario `quote_provider_and_id_generator` (snapshots on holds, confirm,
+  direct booking, reschedule; provider rejection leaves no allocation/event; deterministic ids;
+  no-provider behaviour), HTTP test `quote_provider_snapshots_over_http` (422 `quote_rejected`,
+  snapshot in reschedule event), CLI revocation test; OpenAPI regenerated for 0.5.0.
+
+### Changed
+
+- Workspace version bumped to 0.5.0.
+- README, `docs/02`, `docs/03`, `docs/04`, `docs/05`, `docs/06` updated.
+
 ## [0.4.1] - 2026-12-24
 
 Packaging and release automation patch.
@@ -174,7 +208,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.4.1...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/manustik/booking-kit/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/manustik/booking-kit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/manustik/booking-kit/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/manustik/booking-kit/compare/v0.2.0...v0.3.0

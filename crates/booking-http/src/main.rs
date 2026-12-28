@@ -3,6 +3,7 @@ use booking_http::{Backend, build_router};
 use clap::{Parser, Subcommand};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
+use uuid::Uuid;
 
 #[derive(Debug, Parser)]
 #[command(
@@ -56,6 +57,15 @@ enum ApiKeyCommand {
         #[arg(long)]
         label: Option<String>,
     },
+    /// Revoke an API key (takes effect immediately; the token stops authenticating).
+    Revoke {
+        /// Tenant UUID the key belongs to.
+        #[arg(long)]
+        tenant: TenantId,
+        /// API key id printed by `api-key create`.
+        #[arg(long)]
+        id: Uuid,
+    },
 }
 
 #[tokio::main]
@@ -90,6 +100,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 created.id, created.tenant_id
             );
             println!("token (shown once, store it securely): {}", created.key);
+        }
+        Command::ApiKey {
+            command: ApiKeyCommand::Revoke { tenant, id },
+        } => {
+            let revoked = backend
+                .revoke_api_key(tenant, id, SystemClock.now())
+                .await?;
+            if revoked {
+                println!("revoked API key id={id} tenant={tenant}");
+            } else {
+                return Err("API key not found for that tenant (or already revoked)".into());
+            }
         }
         Command::Sweep {
             outbox_retention_days,

@@ -63,6 +63,61 @@ async fn cli_api_key_create_persists_only_a_hashed_key() {
             .expect("lookup wrong"),
         None
     );
+
+    // Revoke through the CLI: the token stops authenticating immediately.
+    let key_id = lines[0]
+        .split_whitespace()
+        .nth(3)
+        .and_then(|part| part.strip_prefix("id="))
+        .expect("key id in output");
+    let revoke = Command::new(env!("CARGO_BIN_EXE_bookingd"))
+        .args([
+            "api-key",
+            "revoke",
+            "--database",
+            db.to_str().expect("utf8 path"),
+            "--tenant",
+            &tenant.to_string(),
+            "--id",
+            key_id,
+        ])
+        .output()
+        .expect("run bookingd api-key revoke");
+    assert!(
+        revoke.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&revoke.stderr)
+    );
+    let revoke_stdout = String::from_utf8(revoke.stdout).expect("utf8");
+    assert!(
+        revoke_stdout.contains("revoked API key id="),
+        "{revoke_stdout}"
+    );
+    assert_eq!(backend.lookup_api_key(token).await.expect("lookup"), None);
+
+    // Revoking again fails (already revoked) and so does a wrong tenant id.
+    for (tenant_arg, id_arg) in [
+        (tenant.to_string(), key_id.to_string()),
+        (
+            "00000000-0000-0000-0000-0000000000c2".to_string(),
+            "00000000-0000-0000-0000-0000000000c3".to_string(),
+        ),
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_bookingd"))
+            .args([
+                "api-key",
+                "revoke",
+                "--database",
+                db.to_str().expect("utf8 path"),
+                "--tenant",
+                &tenant_arg,
+                "--id",
+                &id_arg,
+            ])
+            .output()
+            .expect("run bookingd api-key revoke failure case");
+        assert!(!output.status.success());
+    }
     drop(backend);
 
     // Neither the database file nor its WAL sidecars may contain the plaintext token.

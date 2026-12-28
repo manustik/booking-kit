@@ -136,13 +136,31 @@ Delivered:
   hardening, vertical example binaries, API key revoke CLI, release automation (crates.io token
   pending).
 
-### v0.5.0 — Extension points
+### v0.5.0 — Extension points — **implemented**
 
-- `QuoteProvider`-style extension hook: the service can call a caller-supplied pricing adapter
-  before persisting a hold/booking and store its opaque snapshot (kernel still owns no pricing).
-- Pluggable ID/clock generators documented for deterministic tests.
-- Optional webhook subscription table + signed delivery is **not** planned here; it is the job of
-  the Go companion runtime that consumes `/v1/events`.
+Delivered:
+
+- **`QuoteProvider` pricing hook**: `QuoteProvider` trait + `QuoteRequest { tenant_id,
+  booking_id, allocations, metadata }` and opaque `QuoteSnapshot(serde_json::Value)`. Enabled with
+  `BookingService::with_quote_provider`. The provider is called before persisting a hold, a direct
+  booking or a reschedule; the snapshot is stored on `Hold.quote` / `Booking.quote` (new nullable
+  `quote` columns in holds/bookings via `0002_quotes.sql` in SQLite and PostgreSQL), included in
+  events and returned by the API. Confirming a hold copies the hold snapshot to the booking;
+  rescheduling recomputes it when a provider is configured (otherwise the previous snapshot is
+  preserved). `Error::QuoteRejected` aborts the operation (nothing persisted, no event) and maps to
+  HTTP `422 quote_rejected`.
+- **Pluggable identifiers**: `IdGenerator` trait (resource, hold, booking, event ids) with default
+  `UuidV7Generator`; `BookingService::with_id_generator` for deterministic tests/integrations.
+  Clock injection (`Clock`/`SystemClock`) was already available.
+- **API-key revocation**: `Backend::revoke_api_key(tenant, key_id, now)` and
+  `bookingd api-key revoke --tenant <uuid> --id <uuid>`; revoked keys stop authenticating
+  immediately.
+- Tests: conformance scenario `quote_provider_and_id_generator` (snapshots on hold/confirm/direct
+  booking/reschedule, rejection leaves no allocation/event, deterministic ids, no-provider
+  behaviour and snapshot preservation), HTTP `quote_provider_snapshots_over_http`, CLI revocation
+  flow; OpenAPI regenerated for 0.5.0.
+- Deferred to v0.6.0: vertical example binaries, proptest/fuzz/Criterion hardening, webhook
+  subscription/delivery (explicitly out of scope of the Rust kernel), optional web dashboard.
 
 ### v1.0.0 — Stability
 

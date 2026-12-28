@@ -10,9 +10,9 @@ use async_trait::async_trait;
 use booking_core::{
     Allocation, AllocationOwner, AllocationRow, Booking, BookingFilter, BookingId, BookingStatus,
     CivilWindow, EventId, EventKind, EventSeq, Hold, HoldId, HoldStatus, NewEvent, OutboxEvent,
-    PageRequest, Resource, ResourceFilter, ResourceId, ResourceKind, ResourcePolicy, Schedule,
-    ScheduleException, Store, StoreError, StoreTx, TenantId, TimeRange, Timestamp, Weekday,
-    WeeklyWindow,
+    PageRequest, QuoteSnapshot, Resource, ResourceFilter, ResourceId, ResourceKind, ResourcePolicy,
+    Schedule, ScheduleException, Store, StoreError, StoreTx, TenantId, TimeRange, Timestamp,
+    Weekday, WeeklyWindow,
 };
 use jiff::civil;
 use serde_json::Value;
@@ -234,6 +234,7 @@ fn hold_from_row(row: &SqliteRow) -> Result<Hold, StoreError> {
     let ended_at_us: Option<i64> = row.try_get("ended_at_us").map_err(db_err)?;
     let confirmed_raw: Option<String> = row.try_get("confirmed_booking_id").map_err(db_err)?;
     let metadata_raw: String = row.try_get("metadata").map_err(db_err)?;
+    let quote_raw: Option<String> = row.try_get("quote").map_err(db_err)?;
     Ok(Hold {
         id,
         tenant_id,
@@ -244,6 +245,9 @@ fn hold_from_row(row: &SqliteRow) -> Result<Hold, StoreError> {
         ended_at: ended_at_us.map(us_to_ts).transpose()?,
         confirmed_booking_id: optional_id(confirmed_raw, "confirmed_booking_id")?,
         metadata: text_to_json(&metadata_raw)?,
+        quote: quote_raw
+            .map(|raw| text_to_json(&raw).map(QuoteSnapshot::new))
+            .transpose()?,
     })
 }
 
@@ -258,6 +262,7 @@ fn booking_from_row(row: &SqliteRow) -> Result<Booking, StoreError> {
     let no_show_at_us: Option<i64> = row.try_get("no_show_at_us").map_err(db_err)?;
     let cancel_reason: Option<String> = row.try_get("cancel_reason").map_err(db_err)?;
     let metadata_raw: String = row.try_get("metadata").map_err(db_err)?;
+    let quote_raw: Option<String> = row.try_get("quote").map_err(db_err)?;
     Ok(Booking {
         id,
         tenant_id,
@@ -270,6 +275,9 @@ fn booking_from_row(row: &SqliteRow) -> Result<Booking, StoreError> {
         no_show_at: no_show_at_us.map(us_to_ts).transpose()?,
         cancel_reason,
         metadata: text_to_json(&metadata_raw)?,
+        quote: quote_raw
+            .map(|raw| text_to_json(&raw).map(QuoteSnapshot::new))
+            .transpose()?,
     })
 }
 
@@ -316,8 +324,8 @@ fn outbox_event_from_row(row: &SqliteRow) -> Result<OutboxEvent, StoreError> {
 }
 
 const RESOURCE_COLUMNS: &str = "id, tenant_id, kind, name, capacity, buffer_before_ms, buffer_after_ms, min_duration_ms, max_duration_ms, min_advance_ms, max_advance_ms, active, metadata, created_at_us, updated_at_us";
-const HOLD_COLUMNS: &str = "id, tenant_id, status, expires_at_us, created_at_us, ended_at_us, confirmed_booking_id, metadata";
-const BOOKING_COLUMNS: &str = "id, tenant_id, status, created_at_us, updated_at_us, cancelled_at_us, completed_at_us, no_show_at_us, cancel_reason, metadata";
+const HOLD_COLUMNS: &str = "id, tenant_id, status, expires_at_us, created_at_us, ended_at_us, confirmed_booking_id, metadata, quote";
+const BOOKING_COLUMNS: &str = "id, tenant_id, status, created_at_us, updated_at_us, cancelled_at_us, completed_at_us, no_show_at_us, cancel_reason, metadata, quote";
 
 async fn load_allocations(
     conn: &mut SqliteConnection,
@@ -356,8 +364,8 @@ async fn insert_booking_row(
     booking: &Booking,
 ) -> Result<(), StoreError> {
     sqlx::query(
-        "INSERT INTO bookings (id, tenant_id, status, created_at_us, updated_at_us, cancelled_at_us, completed_at_us, no_show_at_us, cancel_reason, metadata) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO bookings (id, tenant_id, status, created_at_us, updated_at_us, cancelled_at_us, completed_at_us, no_show_at_us, cancel_reason, metadata, quote) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(booking.id.to_string())
     .bind(booking.tenant_id.to_string())
@@ -369,6 +377,13 @@ async fn insert_booking_row(
     .bind(booking.no_show_at.map(ts_to_us))
     .bind(booking.cancel_reason.as_deref())
     .bind(json_to_text(&booking.metadata)?)
+    .bind(
+        booking
+            .quote
+            .as_ref()
+            .map(|quote| json_to_text(quote.value()))
+            .transpose()?,
+    )
     .execute(conn)
     .await
     .map_err(db_err)?;
@@ -849,7 +864,7 @@ impl StoreTx for SqliteTx {
         let tx = self.tx()?;
         sqlx::query(
             "INSERT INTO holds (id, tenant_id, status, expires_at_us, created_at_us, ended_at_us, \
-                confirmed_booking_id, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                confirmed_booking_id, metadata, quote) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(hold.id.to_string())
         .bind(hold.tenant_id.to_string())
@@ -859,6 +874,12 @@ impl StoreTx for SqliteTx {
         .bind(hold.ended_at.map(ts_to_us))
         .bind(hold.confirmed_booking_id.map(|id| id.to_string()))
         .bind(json_to_text(&hold.metadata)?)
+        .bind(
+            hold.quote
+                .as_ref()
+                .map(|quote| json_to_text(quote.value()))
+                .transpose()?,
+        )
         .execute(&mut **tx)
         .await
         .map_err(db_err)?;
@@ -1144,14 +1165,22 @@ impl StoreTx for SqliteTx {
         booking: &Booking,
     ) -> Result<(), StoreError> {
         let tx = self.tx()?;
-        let result =
-            sqlx::query("UPDATE bookings SET updated_at_us = ? WHERE id = ? AND tenant_id = ?")
-                .bind(ts_to_us(booking.updated_at))
-                .bind(booking.id.to_string())
-                .bind(tenant.to_string())
-                .execute(&mut **tx)
-                .await
-                .map_err(db_err)?;
+        let result = sqlx::query(
+            "UPDATE bookings SET updated_at_us = ?, quote = ? WHERE id = ? AND tenant_id = ?",
+        )
+        .bind(ts_to_us(booking.updated_at))
+        .bind(
+            booking
+                .quote
+                .as_ref()
+                .map(|quote| json_to_text(quote.value()))
+                .transpose()?,
+        )
+        .bind(booking.id.to_string())
+        .bind(tenant.to_string())
+        .execute(&mut **tx)
+        .await
+        .map_err(db_err)?;
         if result.rows_affected() != 1 {
             return Err(backend("booking to update does not exist"));
         }

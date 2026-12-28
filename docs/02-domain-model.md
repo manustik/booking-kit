@@ -172,7 +172,9 @@ Hold
   allocations to the booking, hold becomes `confirmed` with `confirmed_booking_id`. If expired or
   already not active → `HoldExpired` / `HoldNotActive`. Confirmation never re-checks the schedule:
   the allocations were valid when the hold was made and capacity was continuously reserved.
-  Booking `metadata` comes from the confirm command; hold `metadata` stays on the hold.
+  Booking `metadata` comes from the confirm command; hold `metadata` stays on the hold. When a
+`QuoteProvider` is configured, the hold carries its opaque snapshot in `quote` and confirming
+copies that snapshot to the booking.
 
 ## 7. Bookings
 
@@ -209,7 +211,10 @@ Notes:
   (`updated_at`, same id/metadata/history). Any failure rolls everything back and emits no event.
   On success a `booking.rescheduled` event is appended with `{ booking, previous_allocations }`.
   Reads of a rescheduled booking return the active (new) allocations; cancelled bookings with no
-  active rows still return their historical allocations.
+  active rows still return their historical allocations. If a `QuoteProvider` is configured, the
+  reschedule recomputes `QuoteSnapshot` (passing `booking_id = Some(id)` and the existing booking
+  metadata) and replaces `quote`; without a provider the previous snapshot is preserved.
+  `booking.rescheduled` carries the new snapshot inside `booking`.
 - Cancellation is allowed in any state where the booking is `confirmed`, regardless of whether the
   stay/appointment already started (products enforce cancellation policies).
 
