@@ -40,6 +40,7 @@ pub struct ApiError {
     pub title: String,
     pub detail: String,
     pub errors: Vec<FieldError>,
+    pub retry_after_seconds: Option<u64>,
 }
 
 impl ApiError {
@@ -55,6 +56,20 @@ impl ApiError {
             title: title.into(),
             detail: detail.into(),
             errors: Vec::new(),
+            retry_after_seconds: None,
+        }
+    }
+
+    /// Builds a `429 rate_limited` problem with a `Retry-After` hint in whole seconds.
+    pub fn rate_limited(retry_after: std::time::Duration) -> Self {
+        let seconds = (retry_after.as_secs() + u64::from(retry_after.subsec_nanos() > 0)).max(1);
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            code: "rate_limited".into(),
+            title: "Too many requests".into(),
+            detail: format!("Rate limit exceeded; retry after {seconds} second(s)."),
+            errors: Vec::new(),
+            retry_after_seconds: Some(seconds),
         }
     }
 
@@ -67,6 +82,7 @@ impl ApiError {
             title: "Validation failed".into(),
             detail: format!("{field}: {message}"),
             errors: vec![FieldError { field, message }],
+            retry_after_seconds: None,
         }
     }
 
@@ -255,6 +271,11 @@ impl IntoResponse for ApiError {
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/problem+json"),
         );
+        if let Some(seconds) = self.retry_after_seconds
+            && let Ok(value) = HeaderValue::from_str(&seconds.to_string())
+        {
+            response.headers_mut().insert(header::RETRY_AFTER, value);
+        }
         response
     }
 }

@@ -14,6 +14,31 @@ fn cli_reports_version() {
     assert!(stdout.contains("bookingd"), "{stdout}");
 }
 
+#[test]
+fn cli_serve_help_lists_runtime_controls() {
+    let output = Command::new(env!("CARGO_BIN_EXE_bookingd"))
+        .args(["serve", "--help"])
+        .output()
+        .expect("run bookingd serve --help");
+    assert!(output.status.success());
+    let stdout = String::from_utf8(output.stdout).expect("utf8");
+    for flag in [
+        "--rate-limit-rps",
+        "--rate-limit-burst",
+        "--max-query-range-ms",
+        "--max-allocation-duration-ms",
+        "--max-hold-ttl-ms",
+        "--default-hold-ttl-ms",
+        "--max-allocations",
+        "--max-slot-limit",
+        "--max-availability-batch",
+        "--max-page-size",
+        "--log-format",
+    ] {
+        assert!(stdout.contains(flag), "missing {flag} in:\n{stdout}");
+    }
+}
+
 #[tokio::test]
 async fn cli_api_key_create_persists_only_a_hashed_key() {
     let dir = TempDir::new().expect("tempdir");

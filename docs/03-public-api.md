@@ -323,6 +323,11 @@ empty.
   - same key while first request in flight → `409 idempotency_in_progress` (client retries after a
     short delay). Rows stuck `in_progress` for > 60 s may be reclaimed;
   - failed operations (4xx/5xx) release the key so the client can retry.
+- **Rate limiting**: when `bookingd` is started with `--rate-limit-rps` (or the router is built via
+  `build_router_with_rate_limit`), every authenticated `/v1` request consumes one token per tenant
+  from a token bucket (burst defaults to the RPS). Exhausted buckets return
+  `429 rate_limited` problem+json with a `Retry-After` header in seconds. Disabled by default;
+  `/healthz`, `/readyz` and `/metrics` are never rate limited.
 - **Pagination**: bookings use `limit` (default 50, max 200) + opaque `cursor`; response
   `{ "items": [...], "next_cursor": "..." }`. Resource listing returns `{ "items": [...] }`.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
@@ -432,6 +437,7 @@ HTTP/1.1 201 Created
 | Domain error | Status | `code` |
 |---|---|---|
 | Request body over 64 KiB | 413 | `payload_too_large` |
+| Rate limit exceeded (optional limiter) | 429 | `rate_limited` |
 | `Validation` | 400 (malformed JSON/shape) or 422 (semantic) | `validation_error` |
 | `NotFound` | 404 | `not_found` |
 | `ScheduleMissing` | 422 | `schedule_missing` |

@@ -142,7 +142,10 @@ a test fails if the committed file drifts. Cargo features: `store-sqlite` (defau
 
 Operations: `POST /v1/bookings/{id}/reschedule` (atomic, idempotent), `DELETE /v1/resources/{id}`
 (soft delete), `GET /metrics` (Prometheus counters), and `bookingd sweep [--outbox-retention-days
-N]` for maintenance. Backup/restore, tuning, metrics and security notes live in
+N]` for maintenance. `bookingd serve` also accepts runtime controls (limits, hold TTLs and
+`--log-format json`), all with matching `BOOKING_*`/`LOG_FORMAT` environment variables, plus an
+optional in-process per-tenant rate limiter (`--rate-limit-rps`, `--rate-limit-burst`, returning
+`429 rate_limited` with `Retry-After`). Backup/restore, tuning, metrics and security notes live in
 [`docs/06-operations.md`](docs/06-operations.md).
 
 ## Vertical examples
