@@ -1,0 +1,22 @@
+[package]
+name = "booking-examples"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Runnable vertical examples for booking-kit: hotel, salon, restaurant, padel court and rental"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+booking-core.workspace = true
+booking-store-sqlite.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

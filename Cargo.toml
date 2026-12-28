@@ -7,10 +7,11 @@ members = [
     "crates/booking-store-postgres",
     "crates/booking-conformance",
     "crates/booking-http",
+    "crates/booking-examples",
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"
@@ -19,14 +20,15 @@ readme = "README.md"
 description = "Headless, storage-agnostic booking kernel: availability, holds and reservations"
 
 [workspace.dependencies]
-booking-core = { path = "crates/booking-core", version = "0.5.0" }
-booking-store-sqlite = { path = "crates/booking-store-sqlite", version = "0.5.0" }
-booking-store-postgres = { path = "crates/booking-store-postgres", version = "0.5.0" }
+booking-core = { path = "crates/booking-core", version = "0.6.0" }
+booking-store-sqlite = { path = "crates/booking-store-sqlite", version = "0.6.0" }
+booking-store-postgres = { path = "crates/booking-store-postgres", version = "0.6.0" }
 async-trait = "0.1.92"
 axum = "0.8.9"
 clap = { version = "4.6", features = ["derive", "env"] }
 http-body-util = "0.1.5"
 jiff = { version = "1.1.1", features = ["serde"] }
+proptest = "1.12.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"

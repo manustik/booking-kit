@@ -5,11 +5,10 @@
 [![CI](https://github.com/manustik/booking-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/manustik/booking-kit/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-> Status: **early development** — v0.5.0 implemented: `booking-core`, the three stores (memory,
-> SQLite, PostgreSQL), the shared `booking-conformance` suite and the `bookingd` HTTP server
-> (`booking-http`) with rescheduling, soft-delete, Prometheus metrics, maintenance sweep and
-> extension points (`QuoteProvider` snapshots, pluggable `IdGenerator`, API-key revocation).
-> Next: vertical examples and hardening (see [`docs/05-roadmap.md`](docs/05-roadmap.md)).
+> Status: **early development** — v0.6.0 implemented: `booking-core`, the three stores (memory,
+> SQLite, PostgreSQL), the shared `booking-conformance` suite, the `bookingd` HTTP server
+> (`booking-http`), five runnable vertical examples (`booking-examples`) and property tests.
+> Next: v1.0.0 stability, fuzzing and benchmarks (see [`docs/05-roadmap.md`](docs/05-roadmap.md)).
 
 `booking-kit` is a small set of Rust crates (plus an optional HTTP server) that solves the hard,
 repetitive part of every booking product: deciding **when a resource is free**, **holding it while
@@ -36,6 +35,8 @@ for a time interval*.
   structured request logs, `bookingd sweep` maintenance, Docker image + Compose file
 - Extension points: `QuoteProvider` (opaque pricing snapshot stored on holds/bookings/events) and
   pluggable `IdGenerator`/`Clock` for deterministic integrations and tests
+- Five runnable vertical examples (hotel, salon, restaurant, padel court, equipment rental) with
+  deterministic output, walked through in [`docs/07-verticals.md`](docs/07-verticals.md)
 
 ## What it is not
 
@@ -47,12 +48,13 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.5.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.5.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v0.5.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.5.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.5.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.5.0 |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v0.6.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v0.6.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v0.6.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v0.6.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v0.6.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, sweep, Docker image. | v0.6.0 |
+| `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v0.6.0 |
 
 ## Quick look (library)
 
@@ -137,11 +139,33 @@ Operations: `POST /v1/bookings/{id}/reschedule` (atomic, idempotent), `DELETE /v
 N]` for maintenance. Backup/restore, tuning, metrics and security notes live in
 [`docs/06-operations.md`](docs/06-operations.md).
 
+## Vertical examples
+
+The same kernel powers five very different businesses; `crates/booking-examples` contains a
+runnable, deterministic example for each one (real SQLite store, fixed clock, sequential ids):
+
+```sh
+cargo run -p booking-examples -- hotel       # room-type pool, stay-length availability, quote snapshot
+cargo run -p booking-examples -- salon       # staff calendar, 15m slot grid, buffers, reschedule
+cargo run -p booking-examples -- restaurant  # 3-table pool, lunch/dinner windows, party sizes
+cargo run -p booking-examples -- court       # back-to-back half-open slots, duration bounds
+cargo run -p booking-examples -- rental      # stock pool, batch pickup calendar, hold release
+cargo run -p booking-examples -- all
+```
+
+Each example is documented step by step — mapping table, kernel calls, captured output, what
+stays in the product and adoption tips — in
+[`docs/07-verticals.md`](docs/07-verticals.md). The tests in
+`crates/booking-examples/tests/scenarios.rs` assert the documented output markers on every CI
+run. `crates/booking-core/tests/properties.rs` adds `proptest` properties for capacity sweeps,
+interval merging and DST day lengths.
+
 ## Verify locally
 
 ```sh
 cargo test --workspace --locked
 cargo test -p booking-http --locked
+cargo run -p booking-examples -- all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
@@ -165,6 +189,7 @@ TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/booking_test \
 4. [PostgreSQL schema](docs/04-postgres-schema.md)
 5. [Roadmap and governance](docs/05-roadmap.md)
 6. [Operations guide](docs/06-operations.md)
+7. [Vertical examples and adoption patterns](docs/07-verticals.md)
 
 ## Repository and naming
 
