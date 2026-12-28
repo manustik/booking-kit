@@ -162,6 +162,41 @@ Delivered:
 - Deferred to v0.6.0: vertical example binaries, proptest/fuzz/Criterion hardening, webhook
   subscription/delivery (explicitly out of scope of the Rust kernel), optional web dashboard.
 
+### v0.6.0 — Vertical examples and property tests — **implemented**
+
+Delivered:
+
+- **`booking-examples`** (`publish = false`): five runnable vertical scenarios on a real temporary
+  SQLite store with a fixed clock and sequential ids (`crates/booking-examples/src/lib.rs`):
+  - `hotel`: room-type capacity pool (4), 24/7 schedule with a closed-date exception, batch
+    `check_availability` for stay-length intervals (check-in 15:00 / check-out 12:00 local),
+    `HotelQuoteProvider` (nights × rate + tax), pool exhaustion, cancellation freeing capacity.
+  - `salon`: staff resource with weekly shifts, 15-minute slot grid, 10-minute cleanup buffer,
+    `SalonQuoteProvider` (service + long-hair surcharge), reschedule with re-quote and preserved
+    booking metadata.
+  - `restaurant`: 3-table capacity pool (`table_4`), daily lunch/dinner windows, 90-minute turns,
+    party sizes via `units`, between-services `outside_schedule`, freed unit resold.
+  - `court`: exclusive court, `min_duration=60m`/`max_duration=90m`, back-to-back half-open
+    bookings, overlap rejection and `duration_not_allowed`.
+  - `rental`: 2-unit e-bike stock pool, `max_advance=90 days`, batch pickup-calendar availability
+    checks, hold reservation/release and cancellation.
+  - CLI `cargo run -p booking-examples -- <hotel|salon|restaurant|court|rental|all>` prints
+    deterministic reports; `tests/scenarios.rs` runs all five on SQLite and asserts documented
+    markers so CI keeps docs and behaviour in sync.
+- **`docs/07-verticals.md`**: per-vertical mapping tables, kernel calls, captured output,
+  product-side responsibilities and adoption tips, plus shared patterns (`find_slots` vs
+  `check_availability`, pools vs individual units, holds, QuoteProvider, events, DST, deterministic
+  tests) and a checklist for writing a new vertical.
+- **`proptest` properties** (`crates/booking-core/tests/properties.rs`): `peak_usage` matches a
+  brute-force occupancy sweep; `merge_ranges` is sorted, disjoint, covers inputs and preserves
+  coverage at every boundary/midpoint; full-day schedule windows over 2024–2027 in UTC,
+  Europe/Andorra, America/New_York and Australia/Lord_Howe resolve to exactly one
+  midnight-to-midnight window with valid 23–25 h DST day lengths.
+- README and docs updated with the vertical examples section.
+
+Deferred to v1.0.0: `cargo-fuzz` targets, Criterion benchmarks, WebSocket/SSE dashboard, plugin
+crate layout.
+
 ### v1.0.0 — Stability
 
 - Freeze the public API; resolve every `TODO` in docs; semver guarantee.

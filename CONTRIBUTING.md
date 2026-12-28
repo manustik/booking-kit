@@ -70,6 +70,8 @@ cargo fmt --all
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo test -p booking-store-memory -p booking-store-sqlite --locked
+cargo test -p booking-examples --locked
+cargo run -p booking-examples -- all
 cargo test -p booking-http --locked
 cargo test -p booking-http --features store-postgres --no-run --locked
 cargo doc --no-deps --workspace --locked --open
@@ -114,6 +116,7 @@ it). The `booking-store-postgres` crate needs PostgreSQL 15+ with the `btree_gis
 | `crates/booking-store-*` | Store implementations (SQLite, PostgreSQL to come). |
 | `crates/booking-conformance` | Shared test suite that every store must pass (not published). |
 | `crates/booking-http` | Reference HTTP server `bookingd` (axum router, OpenAPI, API-key auth, idempotency). |
+| `crates/booking-examples` | Runnable deterministic vertical examples (hotel, salon, restaurant, court, rental); not published. |
 | `docs/` | Design docs. Proposals that change architecture start here or in an issue. |
 
 ## Adding or changing a store

@@ -9,13 +9,32 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-28
+
+Vertical examples and property-based tests.
+
+### Added
+
+- `booking-examples` crate (not published): five deterministic, runnable scenarios on a real
+  temporary SQLite store — hotel (pool + stay-length batch availability + `HotelQuoteProvider`),
+  salon (staff calendar, slot grid, buffers, reschedule + `SalonQuoteProvider`), restaurant
+  (3-table pool, lunch/dinner windows, party sizes via units), court (back-to-back half-open
+  bookings, duration bounds) and rental (stock pool, batch pickup calendar, hold release,
+  `max_advance`). CLI: `cargo run -p booking-examples -- <hotel|salon|restaurant|court|rental|all>`.
+- `docs/07-verticals.md`: extensive vertical guide with mapping tables, kernel calls, captured
+  outputs, product-side boundaries, adoption tips, shared patterns and a new-vertical checklist.
+- `crates/booking-examples/tests/scenarios.rs`: runs every vertical on SQLite and asserts the
+  documented output markers (keeps docs and behaviour in sync in CI).
+- `proptest` properties in `crates/booking-core/tests/properties.rs`: `peak_usage` vs brute-force
+  occupancy, `merge_ranges` coverage/disjointness invariants, and full-day DST windows (UTC,
+  Europe/Andorra, America/New_York, Australia/Lord_Howe, 2024–2027).
+- README vertical examples section and docs/05 v0.6.0 milestone.
+
 ### Changed
 
-- Publish workflow now authenticates with **crates.io Trusted Publishing** (GitHub OIDC via
-  `rust-lang/crates-io-auth-action`) instead of the long-lived `CARGO_REGISTRY_TOKEN` secret;
-  requires a Trusted Publisher configured per crate on crates.io (`manustik/booking-kit`,
-  workflow `publish.yml`) and `id-token: write` permission. The long-lived token was removed from
-  GitHub and Bitwarden.
+- Workspace version bumped to 0.6.0.
+- CI `publish.yml` uses crates.io Trusted Publishing (OIDC) instead of a long-lived token (the
+  repository secret and token were removed).
 
 ## [0.5.0] - 2026-12-28
 
@@ -216,7 +235,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/manustik/booking-kit/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/manustik/booking-kit/compare/v0.4.1...v0.5.0
 [0.4.1]: https://github.com/manustik/booking-kit/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/manustik/booking-kit/compare/v0.3.0...v0.4.0
