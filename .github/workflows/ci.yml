@@ -42,6 +42,17 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  hygiene:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check licenses, advisories, bans and sources
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
   msrv:
     name: msrv
     runs-on: ubuntu-latest
@@ -94,6 +105,68 @@ jobs:
         run: cargo test -p booking-store-postgres --locked
 
       - name: HTTP backend tests (SQLite router suite + PostgreSQL backend flow)
+        run: cargo test -p booking-http --features store-postgres --locked
+
+  conformance:
+    name: conformance (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: conformance-${{ matrix.os }}
+
+      - name: tests
+        run: cargo test --workspace --locked
+
+  postgres-versions:
+    name: postgres ${{ matrix.postgres }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 17 is covered by the required `postgres` job above.
+        postgres: ["15", "16"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: booking_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d booking_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/booking_test
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: postgres-${{ matrix.postgres }}
+
+      - name: PostgreSQL conformance tests
+        run: cargo test -p booking-store-postgres --locked
+
+      - name: HTTP backend tests
         run: cargo test -p booking-http --features store-postgres --locked
 
   docker:
