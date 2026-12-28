@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      macos:
+        description: "Also run conformance on GitHub-hosted macOS (runner may queue)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -136,10 +141,10 @@ jobs:
 
   conformance-macos:
     name: conformance (macos-latest)
-    # GitHub-hosted macOS runners can queue for a long time, so macOS conformance is opt-in via
-    # workflow_dispatch (release checklist) or local runs on a Mac. Linux and Windows run on
-    # every PR and push to main.
-    if: github.event_name == 'workflow_dispatch'
+    # GitHub-hosted macOS runners can queue for a long time, so macOS conformance is opt-in:
+    # manual workflow_dispatch with `macos=true` (release checklist) or a local run on a Mac.
+    # Linux and Windows run on every PR and push to main.
+    if: github.event_name == 'workflow_dispatch' && inputs.macos == true
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7

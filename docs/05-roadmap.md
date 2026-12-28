@@ -208,9 +208,9 @@ Delivered:
     body-size limits.
 - **Conformance matrix:** Ubuntu and Windows on every PR/push (`conformance`), PostgreSQL
   15/16/17 (`postgres`, `postgres 15`, `postgres 16`), `cargo-deny`, and the fuzz smoke job. macOS
-  conformance (`conformance (macos-latest)`) is opt-in via `workflow_dispatch` because
-  GitHub-hosted macOS runners can queue for a long time; run `cargo test --workspace --locked`
-  locally on macOS as well.
+  conformance (`conformance (macos-latest)`) is opt-in via `workflow_dispatch` with `macos=true`
+  because GitHub-hosted macOS runners can queue for a long time; run
+  `cargo test --workspace --locked` locally on macOS as well.
 - **Fuzzing and benchmarks:** `fuzz/` cargo-fuzz workspace with `schedule_parse_validate`,
   `policy_parse_validate` and `allocation_request_parse`; Criterion benchmarks for `peak_usage`,
   `merge_ranges` and `resolve_schedule_windows` (`cargo bench -p booking-core --bench core`).
@@ -280,7 +280,7 @@ iCal).
     `RUSTDOCFLAGS=-D warnings`;
   - `msrv` on **1.94.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
   - `conformance` on **Ubuntu and Windows**; `conformance (macos-latest)` is opt-in via
-    `workflow_dispatch` (GitHub-hosted macOS runners can queue for a long time);
+    `workflow_dispatch` with `macos=true` (GitHub-hosted macOS runners can queue for a long time);
   - `postgres` on **1.100.1** with a PostgreSQL 17 service container: conformance suite for
     `booking-store-postgres` plus `booking-http --features store-postgres` (SQLite router suite and
     PostgreSQL backend HTTP flow) using `TEST_DATABASE_URL`; `postgres 15` and `postgres 16` run

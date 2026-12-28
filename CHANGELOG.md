@@ -25,6 +25,9 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ### Changed
 
+- CI `workflow_dispatch` now accepts a `macos` boolean input (default `false`): manual runs skip
+  the opt-in macOS conformance job unless `macos=true`, so they do not block on GitHub-hosted
+  macOS runner queueing (the macOS job also still runs locally on a Mac).
 - Added crates.io metadata (`homepage`, `documentation`, `keywords`, `categories`) to the five
   published crates and crates.io/docs.rs/MSRV badges to the README (metadata takes effect on the
   next publish; crates.io `1.0.0` stays as published).
