@@ -32,7 +32,7 @@ fuzz_target!(|data: &[u8]| {
     let mut rows = Vec::new();
     let mut total_units: u64 = 0;
     for (index, pair) in input.ranges.iter().take(MAX_RANGES).enumerate() {
-        let (Some(start), Some(end)) = (
+        let (Ok(start), Ok(end)) = (
             Timestamp::from_millisecond(pair[0]),
             Timestamp::from_millisecond(pair[1]),
         ) else {
