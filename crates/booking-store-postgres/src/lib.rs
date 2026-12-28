@@ -339,6 +339,8 @@ async fn load_allocations(
     } else {
         ""
     };
+    // `owner_column` and `active_filter` are static fragments chosen in this crate; every value
+    // from a request is bound as a parameter below.
     let sql = format!(
         "SELECT a.resource_id, MIN(a.starts_at) AS starts_at, MAX(a.ends_at) AS ends_at, \
                 MIN(lower(a.blocked)) AS blocked_start, MAX(upper(a.blocked)) AS blocked_end, \
@@ -348,7 +350,7 @@ async fn load_allocations(
          GROUP BY a.allocation_index, a.resource_id \
          ORDER BY a.allocation_index"
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
         .bind(tenant.as_uuid())
         .bind(owner_id)
         .fetch_all(conn)
@@ -540,7 +542,7 @@ impl StoreTx for PgTx {
         let sql = format!(
             "SELECT {RESOURCE_COLUMNS} FROM resources WHERE id = $1 AND tenant_id = $2 FOR UPDATE"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id.as_uuid())
             .bind(tenant.as_uuid())
             .fetch_optional(&mut *conn)
@@ -557,7 +559,7 @@ impl StoreTx for PgTx {
         let conn = self.conn()?;
         let sql =
             format!("SELECT {RESOURCE_COLUMNS} FROM resources WHERE id = $1 AND tenant_id = $2");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id.as_uuid())
             .bind(tenant.as_uuid())
             .fetch_optional(&mut *conn)
@@ -577,7 +579,7 @@ impl StoreTx for PgTx {
              WHERE tenant_id = $1 AND ($2::text IS NULL OR kind = $2::text) AND ($3::boolean IS NULL OR active = $3::boolean) \
              ORDER BY created_at ASC, id ASC"
         );
-        let rows = sqlx::query(&sql)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(filter.tenant_id.as_uuid())
             .bind(kind)
             .bind(filter.active)
@@ -901,7 +903,7 @@ impl StoreTx for PgTx {
         let conn = self.conn()?;
         let sql =
             format!("SELECT {HOLD_COLUMNS} FROM holds WHERE id = $1 AND tenant_id = $2 FOR UPDATE");
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id.as_uuid())
             .bind(tenant.as_uuid())
             .fetch_optional(&mut *conn)
@@ -1001,7 +1003,7 @@ impl StoreTx for PgTx {
         let sql = format!(
             "SELECT {BOOKING_COLUMNS} FROM bookings WHERE id = $1 AND tenant_id = $2 FOR UPDATE"
         );
-        let row = sqlx::query(&sql)
+        let row = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(id.as_uuid())
             .bind(tenant.as_uuid())
             .fetch_optional(&mut *conn)

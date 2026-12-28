@@ -243,7 +243,7 @@ is a real automation pain; not part of the Rust kernel.
   - `ci` on the **canonical toolchain 1.100.1**: `rustfmt --check`, `clippy --locked -- -D
     warnings`, `cargo test --workspace --locked`, `cargo doc --no-deps --locked` with
     `RUSTDOCFLAGS=-D warnings`;
-  - `msrv` on **1.89.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
+  - `msrv` on **1.94.0**: `cargo test --workspace --locked` (guards `rust-version` in `Cargo.toml`);
   - `postgres` on **1.100.1** with a PostgreSQL 17 service container: conformance suite for
     `booking-store-postgres` plus `booking-http --features store-postgres` (SQLite router suite and
     PostgreSQL backend HTTP flow) using `TEST_DATABASE_URL`;

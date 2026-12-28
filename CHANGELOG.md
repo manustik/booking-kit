@@ -19,6 +19,15 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   `application/problem+json` (previously a bare axum rejection) and documents `413` in OpenAPI for
   every endpoint with a request body.
 - `docs/06-operations.md`: new "Input limits and DoS bounds" table and expanded security checklist.
+- Upgraded `sqlx` 0.8.6 -> 0.9.1 and `libsqlite3-sys` 0.30.1 -> 0.39.1 (bundles SQLite 3.54.1),
+  fixing RUSTSEC-2026-0459 / CVE-2026-119375 (uninitialized page-cache memory when opening a
+  crafted database + WAL pair). Store queries built from static SQL fragments are wrapped in
+  `sqlx::AssertSqlSafe` as required by sqlx 0.9's `SqlSafeStr` check.
+
+### Changed
+
+- **MSRV raised from 1.89 to 1.94** (required by sqlx 0.9.1); the CI `msrv` job and
+  `CONTRIBUTING.md` now use Rust 1.94.0.
 
 ## [0.6.0] - 2026-12-28
 
