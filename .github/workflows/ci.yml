@@ -42,8 +42,16 @@ jobs:
       - name: clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: cargo-nextest
+
       - name: tests
-        run: cargo test --workspace --locked
+        run: cargo nextest run --workspace --locked
+
+      - name: doctests
+        run: cargo test --workspace --doc --locked
 
       - name: Build bookingd for demo and load tests
         run: cargo build -p booking-http --locked
@@ -54,6 +62,9 @@ jobs:
       - name: Load test bookingd (read path)
         run: node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
 
+      - name: SQLite backup/restore drill
+        run: node scripts/restore-drill.mjs --bookingd target/debug/bookingd
+
       - name: LLM documentation is up to date
         run: node scripts/build-llms.mjs --check
 
@@ -61,6 +72,47 @@ jobs:
         run: cargo doc --no-deps --workspace --locked
         env:
           RUSTDOCFLAGS: -D warnings
+
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (1.100.1) with llvm-tools
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          components: llvm-tools-preview
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: coverage
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: cargo-llvm-cov
+
+      - name: Coverage report (lcov + minimum line coverage)
+        run: |
+          set -euo pipefail
+          cargo llvm-cov --workspace --locked --lcov --output-path lcov.info --fail-under-lines 60 | tee coverage-summary.txt
+          {
+            echo '### Coverage summary'
+            echo '```'
+            cat coverage-summary.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload lcov report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: lcov.info
+          retention-days: 14
 
   hygiene:
     name: cargo-deny
@@ -186,7 +238,7 @@ jobs:
       fail-fast: false
       matrix:
         # 17 is covered by the required `postgres` job above.
-        postgres: ["15", "16"]
+        postgres: ["15", "16", "18"]
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}

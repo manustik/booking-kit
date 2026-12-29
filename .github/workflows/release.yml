@@ -27,10 +27,6 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
           - os: windows-latest
             target: x86_64-pc-windows-msvc
     steps:
@@ -92,10 +88,62 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  macos:
+    name: binaries macOS (aarch64 + x86_64)
+    # Both macOS targets are built in one job: GitHub-hosted macOS runners can queue or cancel
+    # concurrent macOS jobs on public repositories.
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (1.100.1) with both Apple targets
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-macos
+
+      - name: Build and package both darwin targets
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ github.ref_name }}"
+          version="${version#v}"
+          if [ "${{ github.ref_type }}" != "tag" ]; then
+            version="dev-${GITHUB_SHA::7}"
+          fi
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p booking-http --bin bookingd \
+              --features store-postgres --target "$target"
+            name="bookingd-v${version}-${target}"
+            stage="dist/${name}"
+            mkdir -p "$stage"
+            cp "target/${target}/release/bookingd" "$stage/"
+            cp LICENSE README.md "$stage/"
+            tar -C dist -czf "dist/${name}.tar.gz" "$name"
+          done
+          ls -l dist
+
+      - name: Upload archives
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
   publish:
     name: GitHub release
     if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: binaries
+    needs: [binaries, macos]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

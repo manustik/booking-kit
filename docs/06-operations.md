@@ -7,7 +7,7 @@ Practical notes for running `bookingd` and the stores in production.
 | Backend | URL / feature | Requirements | Notes |
 |---|---|---|---|
 | SQLite | file path (optional `sqlite://` prefix), feature `store-sqlite` (default) | SQLite 3.37+ | WAL mode, `foreign_keys=ON`, `busy_timeout=5s`, **one writer at a time** (`BEGIN IMMEDIATE`). Best for a single node / small deployment. |
-| PostgreSQL | `postgres://…` / `postgresql://…`, feature `store-postgres` | PostgreSQL 15+, `btree_gist` extension | Row locks (`FOR UPDATE` on resources, sorted by id) + `EXCLUDE USING gist` over materialized unit rows; `tls-rustls-ring` enabled for managed providers. |
+| PostgreSQL | `postgres://…` / `postgresql://…`, feature `store-postgres` | PostgreSQL 15+ (CI: 15, 16, 17, 18), `btree_gist` extension | Row locks (`FOR UPDATE` on resources, sorted by id) + `EXCLUDE USING gist` over materialized unit rows; `tls-rustls-ring` enabled for managed providers. |
 
 `bookingd` runs the embedded migrations on startup and creates its own `api_keys` /
 `idempotency_keys` tables with `CREATE TABLE IF NOT EXISTS`. The PostgreSQL migration executes
@@ -198,6 +198,15 @@ sqlite3 /data/booking.sqlite ".backup '/backups/booking-$(date +%F).sqlite'"
 Restore by stopping `bookingd`, replacing the database file with the backup and removing stale
 `-wal` / `-shm` sidecars, then starting the service and checking `/readyz`.
 
+**Restore drill (CI-tested):** `node scripts/restore-drill.mjs --bookingd target/debug/bookingd`
+starts a temporary `bookingd`, creates an API key/resource/schedule/booking, stops the server,
+copies `booking.sqlite` plus any `-wal`/`-shm` sidecars to a backup directory, deletes the live
+files, verifies a fresh database no longer knows the key/booking, restores the copied files and
+verifies the booking and metadata are readable again with the original API key. The `ci` job runs
+this drill on every PR. For a stopped-server file backup, copying the database file together with
+any `-wal`/`-shm` sidecars (or using `sqlite3 .backup` / `VACUUM INTO` while running) is the
+supported procedure; never copy only the main file while a WAL contains committed data.
+
 ### PostgreSQL
 
 ```sh
@@ -211,6 +220,12 @@ Migrations are embedded in the binaries; restoring an older dump and starting a 
 applies pending core migrations automatically. Restore also the `btree_gist` extension
 (`pg_restore` includes `CREATE EXTENSION` when the dump contains it; if not, run it once as a
 superuser).
+
+Restore drill: restore the dump into a fresh database, start `bookingd` against it on a spare
+port (`bookingd --database "$RESTORED_URL" serve --bind 127.0.0.1:8081`), check `/readyz`, then
+read a known booking (`GET /v1/bookings/<id>`) and a license/API key created before the backup.
+Run this on a schedule against a copy of production backups (and record how long it takes) so a
+backup is only considered valid after a successful restore.
 
 ## Input limits and DoS bounds
 

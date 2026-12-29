@@ -6,3 +6,6 @@
 /docs-site/src/openapi.json
 **/*.rs.bk
 .DS_Store
+/mutants.out
+/lcov.info
+/coverage-summary.txt

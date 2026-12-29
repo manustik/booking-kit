@@ -1,0 +1,5 @@
+[profile.default]
+fail-fast = false
+slow-timeout = { period = "90s", terminate-after = 2 }
+status-level = "pass"
+final-status-level = "flaky"

@@ -16,6 +16,11 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   provenance attestations, and a multi-arch (`linux/amd64`, `linux/arm64`) container image with
   SBOM, provenance attestations and a keyless cosign signature. Verification commands and the
   release checklist are documented in `docs/06-operations.md`.
+- **Quality gates**: `coverage` CI job (`cargo-llvm-cov`, lcov artifact, `--fail-under-lines 60`,
+  job summary), `cargo-nextest` + doctests in the `ci` job (`.config/nextest.toml`), PostgreSQL 18
+  added to the CI matrix, weekly `Security audit` workflow (`cargo-deny`), weekly/manual
+  `Mutation testing` workflow (`cargo-mutants`, report artifact), and a CI-run SQLite backup/restore
+  drill (`scripts/restore-drill.mjs`) documented in the operations runbook.
 - **Local observability stack**: `observability/` adds a Compose overlay with Prometheus (scrape +
   alert rules), Grafana (provisioned `bookingd overview` dashboard), Tempo + OpenTelemetry
   Collector (OTLP traces) and Loki + Grafana Alloy (JSON Docker logs), with documentation and CI
