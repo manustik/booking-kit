@@ -1,4 +1,8 @@
 /target
 /docs-site/book
+# Generated for the docs site build by scripts/build-llms.mjs
+/docs-site/src/llms.txt
+/docs-site/src/llms-full.txt
+/docs-site/src/openapi.json
 **/*.rs.bk
 .DS_Store
