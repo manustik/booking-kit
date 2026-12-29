@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing tag to rebuild/push the image for (e.g. v1.3.0). Leave empty for PR validation."
+        description: "Existing tag to label/publish the image for when dispatching from main (e.g. v1.3.0). The image is built from the dispatched ref (use main for the current Dockerfile)."
         required: false
         type: string
 
@@ -34,9 +34,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      # Builds the dispatched ref: tag pushes build the tagged commit; workflow_dispatch from main
+      # uses main's Dockerfile/crates and only takes the version labels from the `tag` input.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Set up QEMU (arm64 runtime stage only; the Rust build cross-compiles natively)
