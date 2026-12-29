@@ -101,7 +101,9 @@ match the utoipa annotations.
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
 - Releases: bump the workspace version (`Cargo.toml`), `CHANGELOG.md`, `openapi.json`, README /
-  docs-site version mentions; merge the release PR; tag `vX.Y.Z`; create the GitHub release; run
-  `publish.yml` with `tag=vX.Y.Z` (the tag also triggers the `bookingd` GHCR image workflow).
+  docs-site version mentions; merge the release PR; tag `vX.Y.Z`. The tag triggers `release.yml`
+  (binaries for Linux/macOS/Windows + `SHA256SUMS` + provenance attestations + GitHub release) and
+  `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run `publish.yml`
+  with `tag=vX.Y.Z` for crates.io. Details in `docs/06-operations.md#release-artifacts-and-verification`.
 - Follow `SECURITY.md` for vulnerabilities: report privately, never open a public issue with
   exploit details.

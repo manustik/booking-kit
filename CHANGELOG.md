@@ -11,6 +11,11 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ### Added
 
+- **Distribution**: every `v*` tag now publishes `bookingd` release binaries for Linux
+  (x86_64/aarch64), macOS (aarch64/x86_64) and Windows (x86_64) with `SHA256SUMS` and build
+  provenance attestations, and a multi-arch (`linux/amd64`, `linux/arm64`) container image with
+  SBOM, provenance attestations and a keyless cosign signature. Verification commands and the
+  release checklist are documented in `docs/06-operations.md`.
 - **LLM/agent documentation**: `docs/09-llm-guide.md` (system prompt, verified HTTP recipes,
   function-calling tool schemas, error-handling policy, safety guardrails and Rust embedding
   notes), `AGENTS.md` for coding agents working in the repository, and generated `llms.txt` /

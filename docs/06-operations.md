@@ -16,6 +16,36 @@ pre-install it in `public`). The current implementation does not include a no-`b
 Use a dedicated database or schema; never point it at a database with unrelated tables named like
 the kernel's tables.
 
+## Release artifacts and verification
+
+Every `v*` tag publishes verifiable artifacts from GitHub Actions:
+
+- **Binaries** (`release.yml`): `bookingd` for `x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and
+  `x86_64-pc-windows-msvc`, packaged as `bookingd-v<version>-<target>.tar.gz` (`.zip` on Windows)
+  with `LICENSE`, `README.md` and a combined `SHA256SUMS`. The binary is built with the default
+  features (`store-sqlite`, `otel`) plus `store-postgres`, so it accepts either a SQLite path or a
+  `postgres://` URL in `DATABASE_URL`. Linux binaries are built on Ubuntu 22.04 (glibc 2.35+).
+  Verify checksums with `sha256sum -c SHA256SUMS --ignore-missing` and provenance with
+  `gh attestation verify <archive> --repo manustik/booking-kit`.
+- **Container image** (`container.yml`): `ghcr.io/manustik/bookingd:<version>` (also
+  `<major>.<minor>` and `latest`) for `linux/amd64` and `linux/arm64`, built with Buildx
+  SBOM + provenance attestations and signed keyless with cosign:
+
+  ```sh
+  cosign verify ghcr.io/manustik/bookingd:1.3.0 \
+    --certificate-identity-regexp 'https://github.com/manustik/booking-kit/.github/workflows/container.yml@refs/tags/v.*' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
+  ```
+
+- **Crates** (`publish.yml`): published to crates.io via Trusted Publishing (OIDC), in dependency
+  order, after checking the tag matches the workspace version.
+
+Release checklist: merge the release PR, wait for `main` CI, create and push the annotated tag
+`vX.Y.Z` (this triggers the binary release and container image workflows), then run the
+`Publish to crates.io` workflow on `main` with `tag=vX.Y.Z`.
+
 ## Rescheduling and resource lifecycle
 
 - `POST /v1/bookings/{id}/reschedule` atomically releases the old allocation rows and inserts the
