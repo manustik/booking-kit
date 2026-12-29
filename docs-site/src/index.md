@@ -102,6 +102,14 @@ different businesses.
 - [Operations guide](06-operations.md) — backends, sweep, metrics, backups, security and input limits
 - [Vertical examples and adoption patterns](07-verticals.md)
 - [Migration guide: 0.x to 1.0](08-migration.md)
+- [Using booking-kit with LLMs and agents](09-llm-guide.md) - system prompts, HTTP recipes, tool schemas and agent guardrails
+
+## For LLMs and agents
+
+- [`llms.txt`](https://manustik.github.io/booking-kit/llms.txt) - short index of the docs with agent-focused descriptions
+- [`llms-full.txt`](https://manustik.github.io/booking-kit/llms-full.txt) - README, `AGENTS.md` and all guides in one file
+- [`openapi.json`](https://manustik.github.io/booking-kit/openapi.json) - OpenAPI 3.1 contract
+- [`AGENTS.md`](https://github.com/manustik/booking-kit/blob/main/AGENTS.md) - conventions for coding agents working in the repository
 
 ## Links
 

@@ -9,6 +9,14 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+### Added
+
+- **LLM/agent documentation**: `docs/09-llm-guide.md` (system prompt, verified HTTP recipes,
+  function-calling tool schemas, error-handling policy, safety guardrails and Rust embedding
+  notes), `AGENTS.md` for coding agents working in the repository, and generated `llms.txt` /
+  `llms-full.txt` bundles (also published on the docs site together with `openapi.json`).
+  `scripts/build-llms.mjs` regenerates them and `--check` runs in CI and the docs workflow.
+
 ## [1.2.0] - 2026-12-28
 
 Observability, request/trace correlation, optional OpenTelemetry OTLP tracing and CI/security

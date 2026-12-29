@@ -128,26 +128,30 @@ and corpora to `fuzz/corpus/<target>/` (both ignored by Git). See `fuzz/README.m
 
 `main` is protected: direct pushes are rejected. PRs need every required check green (`ci`, `msrv`,
 `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
-`postgres 16`, `cargo-deny`, `fuzz`, `docker`), a linear history (squash or rebase, no merge commits)
-and resolved review threads.
+`postgres 16`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`), a linear history
+(squash or rebase, no merge commits) and resolved review threads.
 
 CI jobs in `.github/workflows/ci.yml`:
 
 | Job | What it runs |
 |---|---|
-| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, the `demo/run.mjs --smoke` demo check, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
+| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, demo smoke, `scripts/load-test.mjs` against `bookingd`, `scripts/build-llms.mjs --check`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
 | `msrv` | `cargo test --workspace --locked` on Rust 1.94.0. |
 | `conformance` | `cargo test --workspace --locked` on Ubuntu and Windows. |
 | `conformance (macos-latest)` | macOS test run, opt-in via **Run workflow** (`workflow_dispatch`) with `macos=true` (or locally on a Mac) because GitHub-hosted macOS runners can queue for a long time. |
 | `postgres` | PostgreSQL 17: `booking-store-postgres` conformance + `booking-http --features store-postgres`. |
 | `postgres 15`, `postgres 16` | The same PostgreSQL suites against older supported majors. |
 | `cargo-deny` | Licenses, advisories, bans and registry sources (`deny.toml`). |
-| `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 1,000 inputs (`fuzz/`, see below). |
+| `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 2,000 inputs (`fuzz/`, see below). |
+| `bench` | Compiles and smoke-runs the Criterion benchmarks (`cargo bench -p booking-core --bench core -- --quick`). |
 | `docker` | Builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
 
 The separate `.github/workflows/docs.yml` workflow builds the mdBook site from `docs-site/` on PRs
 that touch docs and deploys it to GitHub Pages on pushes to `main`. Entries in `docs/*.md` are
 included verbatim by wrapper chapters in `docs-site/src/`, so edit the files under `docs/`.
+Whenever `README.md`, `AGENTS.md`, `docs/*.md` or `openapi.json` change, run
+`node scripts/build-llms.mjs` to refresh the committed `llms.txt` / `llms-full.txt` and generate
+the gitignored copies under `docs-site/src/` used by the docs site build (CI checks `--check`).
 
 ## Repository layout
 
@@ -160,8 +164,10 @@ included verbatim by wrapper chapters in `docs-site/src/`, so edit the files und
 | `crates/booking-examples` | Runnable deterministic vertical examples (hotel, salon, restaurant, court, rental); not published. |
 | `demo/` | Reference product demo: static salon UI + zero-dependency Node launcher over `bookingd` (not published; see `demo/README.md`). |
 | `fuzz/` | cargo-fuzz workspace (excluded from the main workspace; nightly only). |
-| `docs/` | Design, API, operations and migration docs. Proposals that change architecture start here or in an issue. |
-| `docs-site/` | mdBook wrapper (`book.toml`, `src/SUMMARY.md`, landing page and `{{#include}}` chapter files) that publishes `docs/` to GitHub Pages. |
+| `docs/` | Design, API, operations, migration and LLM/agent docs (`09-llm-guide.md`). Proposals that change architecture start here or in an issue. |
+| `docs-site/` | mdBook wrapper (`book.toml`, `src/SUMMARY.md`, landing page and `{{#include}}` chapter files) that publishes `docs/` to GitHub Pages, plus the generated `llms*.txt` / `openapi.json` copies. |
+| `scripts/` | Zero-dependency Node scripts: `build-llms.mjs` (LLM docs bundles) and `load-test.mjs` (read-path load test for `bookingd`). |
+| `AGENTS.md`, `llms.txt`, `llms-full.txt` | Instructions for coding agents and generated LLM documentation bundles. |
 
 ## Adding or changing a store
 

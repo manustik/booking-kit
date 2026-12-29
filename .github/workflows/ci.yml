@@ -54,6 +54,9 @@ jobs:
       - name: Load test bookingd (read path)
         run: node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
 
+      - name: LLM documentation is up to date
+        run: node scripts/build-llms.mjs --check
+
       - name: docs
         run: cargo doc --no-deps --workspace --locked
         env:

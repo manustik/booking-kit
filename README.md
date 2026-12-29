@@ -211,6 +211,7 @@ cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
+node scripts/build-llms.mjs --check
 mdbook build docs-site          # requires mdBook 0.5.4; output is gitignored in docs-site/book
 
 # Contract check / regeneration:
@@ -238,6 +239,26 @@ on every push to `main`).
 6. [Operations guide](docs/06-operations.md)
 7. [Vertical examples and adoption patterns](docs/07-verticals.md)
 8. [Migration guide: 0.x to 1.0](docs/08-migration.md)
+9. [Using booking-kit with LLMs and agents](docs/09-llm-guide.md)
+
+### Using booking-kit with LLMs and agents
+
+The repository ships machine-friendly documentation for coding assistants, agents and tool-using
+LLMs:
+
+- [`llms.txt`](llms.txt) - concise index of every guide and contract with agent-focused one-liners
+  (also served at <https://manustik.github.io/booking-kit/llms.txt>).
+- [`llms-full.txt`](llms-full.txt) - one-file bundle of the README, `AGENTS.md` and `docs/01-09`
+  for large-context models (<https://manustik.github.io/booking-kit/llms-full.txt>).
+- [`openapi.json`](openapi.json) - exact HTTP contract, served at
+  <https://manustik.github.io/booking-kit/openapi.json>.
+- [`docs/09-llm-guide.md`](docs/09-llm-guide.md) - copy-paste system prompt, verified curl recipes,
+  function-calling tool schemas, error-handling policy and safety guardrails.
+- [`AGENTS.md`](AGENTS.md) - commands, design rules and workflow for AI coding agents editing this
+  repository.
+
+After editing docs or `openapi.json`, regenerate the bundles with `node scripts/build-llms.mjs`
+(CI checks `--check`).
 
 ## Repository and naming
 

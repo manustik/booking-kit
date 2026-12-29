@@ -15,3 +15,4 @@
 - [Operations guide](06-operations.md)
 - [Vertical examples and adoption patterns](07-verticals.md)
 - [Migration guide: 0.x to 1.0](08-migration.md)
+- [Using booking-kit with LLMs and agents](09-llm-guide.md)
