@@ -185,7 +185,9 @@ async function run() {
   await stopServer(fresh);
   console.log(`restore-drill: fresh database returned ${lost.status} for the old booking (expected 401/404)`);
 
-  // 4. Restore the backup files and verify the data and API key are back.
+  // 4. Restore the backup files and verify the data and API key are back. Remove any stale
+  // database/sidecar files left by the fresh instance first (documented restore procedure).
+  for (const file of sidecars) rmSync(file, { force: true });
   for (const name of copied) {
     copyFileSync(path.join(backupDir, name), path.join(tmp, name));
   }
