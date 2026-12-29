@@ -417,6 +417,13 @@ a stable API).
 9. **Write the deterministic test.** Fixed clock + sequential ids + SQLite in a temp dir, and
    assert the lines that appear in your docs (see `crates/booking-examples/tests/scenarios.rs`).
 
+## Full reference product
+
+For a complete vertical product built on `bookingd` + the companion — padel court booking UI,
+product pricing, `hold → simulated payment → confirm`, reference lookup and cancellation, signed
+companion event/reminder hooks, front-desk day view, Docker Compose and an end-to-end test — see
+[`examples/padel-club`](https://github.com/manustik/booking-kit/tree/main/examples/padel-club).
+
 ## Running the checks for the examples
 
 ```sh

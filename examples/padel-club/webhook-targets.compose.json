@@ -1,0 +1,10 @@
+{
+  "targets": [
+    {
+      "id": "product",
+      "url": "http://product:3000/hooks/booking-kit",
+      "secret_env": "PRODUCT_WEBHOOK_SECRET",
+      "events": ["booking.*", "hold.*"]
+    }
+  ]
+}

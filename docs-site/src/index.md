@@ -60,6 +60,10 @@ and optional automations consume its outbox events without coupling to the write
 The same kernel models any bookable resource: a hotel room type, a salon chair, a restaurant
 table pool, a padel court or an equipment rental pool. See the
 [vertical examples guide](07-verticals.md) for five complete mapping tables and runnable output.
+For a complete vertical product reference, see
+[**Pista Pádel Club**](https://github.com/manustik/booking-kit/tree/main/examples/padel-club): a
+padel court booking site with pricing, simulated card payments, cancellation, companion webhooks
+and reminders, an admin day view and a Docker Compose stack.
 
 ## Crates
 

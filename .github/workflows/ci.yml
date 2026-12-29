@@ -65,6 +65,9 @@ jobs:
       - name: SQLite backup/restore drill
         run: node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 
+      - name: Product example end-to-end test (Pista Pádel Club)
+        run: node --test examples/padel-club/test/product.test.mjs
+
       - name: LLM documentation is up to date
         run: node scripts/build-llms.mjs --check
 
@@ -354,6 +357,9 @@ jobs:
 
       - name: Build bookingd image
         run: docker build -t bookingd:ci .
+
+      - name: Build Pista Pádel Club product image
+        run: docker build -t pista-product:ci examples/padel-club
 
       - name: Run bookingd against PostgreSQL and smoke-test the API
         run: |
