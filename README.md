@@ -138,6 +138,31 @@ cargo run -p booking-http -- api-key create --database booking.sqlite \
 cargo run -p booking-http -- serve --database booking.sqlite --bind 127.0.0.1:8080
 ```
 
+### Prebuilt binaries and signed images
+
+Every `v*` tag attaches `bookingd` binaries (built with SQLite + PostgreSQL support and OTLP
+tracing) to the [GitHub release](https://github.com/manustik/booking-kit/releases) for
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`,
+`x86_64-apple-darwin` and `x86_64-pc-windows-msvc`, plus `SHA256SUMS` and build provenance
+attestations:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing          # after downloading the archives
+gh attestation verify bookingd-v1.3.0-x86_64-unknown-linux-gnu.tar.gz \
+  --repo manustik/booking-kit
+```
+
+The container image is published for `linux/amd64` and `linux/arm64` to
+`ghcr.io/manustik/bookingd:<version>` (also `<major>.<minor>` and `latest`) with SBOM + provenance
+attestations and a keyless cosign signature:
+
+```sh
+cosign verify ghcr.io/manustik/bookingd:1.3.0 \
+  --certificate-identity-regexp 'https://github.com/manustik/booking-kit/.github/workflows/container.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
+```
+
 The full contract lives in [`openapi.json`](openapi.json), generated from the handlers with utoipa;
 a test fails if the committed file drifts. Cargo features: `store-sqlite` (default),
 `store-postgres` (accepts `postgres://` URLs; the Docker image already enables it) and `otel`

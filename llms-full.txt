@@ -145,6 +145,31 @@ cargo run -p booking-http -- api-key create --database booking.sqlite \
 cargo run -p booking-http -- serve --database booking.sqlite --bind 127.0.0.1:8080
 ```
 
+### Prebuilt binaries and signed images
+
+Every `v*` tag attaches `bookingd` binaries (built with SQLite + PostgreSQL support and OTLP
+tracing) to the [GitHub release](https://github.com/manustik/booking-kit/releases) for
+`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`,
+`x86_64-apple-darwin` and `x86_64-pc-windows-msvc`, plus `SHA256SUMS` and build provenance
+attestations:
+
+```sh
+sha256sum -c SHA256SUMS --ignore-missing          # after downloading the archives
+gh attestation verify bookingd-v1.3.0-x86_64-unknown-linux-gnu.tar.gz \
+  --repo manustik/booking-kit
+```
+
+The container image is published for `linux/amd64` and `linux/arm64` to
+`ghcr.io/manustik/bookingd:<version>` (also `<major>.<minor>` and `latest`) with SBOM + provenance
+attestations and a keyless cosign signature:
+
+```sh
+cosign verify ghcr.io/manustik/bookingd:1.3.0 \
+  --certificate-identity-regexp 'https://github.com/manustik/booking-kit/.github/workflows/container.yml@refs/tags/v.*' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
+```
+
 The full contract lives in [`openapi.json`](openapi.json), generated from the handlers with utoipa;
 a test fails if the committed file drifts. Cargo features: `store-sqlite` (default),
 `store-postgres` (accepts `postgres://` URLs; the Docker image already enables it) and `otel`
@@ -402,8 +427,10 @@ match the utoipa annotations.
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
 - Releases: bump the workspace version (`Cargo.toml`), `CHANGELOG.md`, `openapi.json`, README /
-  docs-site version mentions; merge the release PR; tag `vX.Y.Z`; create the GitHub release; run
-  `publish.yml` with `tag=vX.Y.Z` (the tag also triggers the `bookingd` GHCR image workflow).
+  docs-site version mentions; merge the release PR; tag `vX.Y.Z`. The tag triggers `release.yml`
+  (binaries for Linux/macOS/Windows + `SHA256SUMS` + provenance attestations + GitHub release) and
+  `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run `publish.yml`
+  with `tag=vX.Y.Z` for crates.io. Details in `docs/06-operations.md#release-artifacts-and-verification`.
 - Follow `SECURITY.md` for vulnerabilities: report privately, never open a public issue with
   exploit details.
 
@@ -2104,6 +2131,36 @@ Practical notes for running `bookingd` and the stores in production.
 pre-install it in `public`). The current implementation does not include a no-`btree_gist` mode.
 Use a dedicated database or schema; never point it at a database with unrelated tables named like
 the kernel's tables.
+
+## Release artifacts and verification
+
+Every `v*` tag publishes verifiable artifacts from GitHub Actions:
+
+- **Binaries** (`release.yml`): `bookingd` for `x86_64-unknown-linux-gnu`,
+  `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-apple-darwin` and
+  `x86_64-pc-windows-msvc`, packaged as `bookingd-v<version>-<target>.tar.gz` (`.zip` on Windows)
+  with `LICENSE`, `README.md` and a combined `SHA256SUMS`. The binary is built with the default
+  features (`store-sqlite`, `otel`) plus `store-postgres`, so it accepts either a SQLite path or a
+  `postgres://` URL in `DATABASE_URL`. Linux binaries are built on Ubuntu 22.04 (glibc 2.35+).
+  Verify checksums with `sha256sum -c SHA256SUMS --ignore-missing` and provenance with
+  `gh attestation verify <archive> --repo manustik/booking-kit`.
+- **Container image** (`container.yml`): `ghcr.io/manustik/bookingd:<version>` (also
+  `<major>.<minor>` and `latest`) for `linux/amd64` and `linux/arm64`, built with Buildx
+  SBOM + provenance attestations and signed keyless with cosign:
+
+  ```sh
+  cosign verify ghcr.io/manustik/bookingd:1.3.0 \
+    --certificate-identity-regexp 'https://github.com/manustik/booking-kit/.github/workflows/container.yml@refs/tags/v.*' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
+  ```
+
+- **Crates** (`publish.yml`): published to crates.io via Trusted Publishing (OIDC), in dependency
+  order, after checking the tag matches the workspace version.
+
+Release checklist: merge the release PR, wait for `main` CI, create and push the annotated tag
+`vX.Y.Z` (this triggers the binary release and container image workflows), then run the
+`Publish to crates.io` workflow on `main` with `tag=vX.Y.Z`.
 
 ## Rescheduling and resource lifecycle
 
