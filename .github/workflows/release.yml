@@ -4,12 +4,17 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach binaries to (e.g. v1.3.0). Leave empty for a build-only dry run."
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -32,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Install Rust toolchain (1.100.1) with target
@@ -55,13 +61,13 @@ jobs:
         shell: bash
         env:
           TARGET: ${{ matrix.target }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          version="${{ github.ref_name }}"
-          version="${version#v}"
-          if [ "${{ github.ref_type }}" != "tag" ]; then
-            version="dev-${GITHUB_SHA::7}"
-          fi
+          case "$RELEASE_TAG" in
+            v*) version="${RELEASE_TAG#v}" ;;
+            *) version="dev-${GITHUB_SHA::7}" ;;
+          esac
           name="bookingd-v${version}-${TARGET}"
           stage="dist/${name}"
           mkdir -p "$stage"
@@ -90,15 +96,20 @@ jobs:
 
   macos:
     name: binaries macOS (aarch64 + x86_64)
-    # Both macOS targets are built in one job: GitHub-hosted macOS runners can queue or cancel
-    # concurrent macOS jobs on public repositories.
+    # Both macOS targets are built in one job, independently of the Linux/Windows release:
+    # GitHub-hosted macOS runners can sit in the queue and get cancelled for public repositories,
+    # so this job is best-effort and attaches its archives to the release when it succeeds.
+    continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 40
     permissions:
-      contents: read
+      contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
       - name: Install Rust toolchain (1.100.1) with both Apple targets
@@ -113,13 +124,14 @@ jobs:
 
       - name: Build and package both darwin targets
         shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          version="${{ github.ref_name }}"
-          version="${version#v}"
-          if [ "${{ github.ref_type }}" != "tag" ]; then
-            version="dev-${GITHUB_SHA::7}"
-          fi
+          case "$RELEASE_TAG" in
+            v*) version="${RELEASE_TAG#v}" ;;
+            *) version="dev-${GITHUB_SHA::7}" ;;
+          esac
           for target in aarch64-apple-darwin x86_64-apple-darwin; do
             cargo build --release --locked -p booking-http --bin bookingd \
               --features store-postgres --target "$target"
@@ -132,18 +144,40 @@ jobs:
           done
           ls -l dist
 
-      - name: Upload archives
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Attest macOS archives
+        if: startsWith(inputs.tag || github.ref_name, 'v')
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          name: macos
-          path: dist/*.tar.gz
-          if-no-files-found: error
-          retention-days: 7
+          subject-path: "dist/*.tar.gz"
+
+      - name: Attach macOS archives and refresh SHA256SUMS
+        if: startsWith(inputs.tag || github.ref_name, 'v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          for attempt in $(seq 1 60); do
+            if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then break; fi
+            sleep 10
+          done
+          gh release upload "$tag" dist/*.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          work="$(mktemp -d)"
+          if gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$work" --clobber 2>/dev/null; then
+            grep -v -E 'apple-darwin' "$work/SHA256SUMS" > "$work/SHA256SUMS.new" || true
+          else
+            : > "$work/SHA256SUMS.new"
+          fi
+          (cd dist && sha256sum *.tar.gz) >> "$work/SHA256SUMS.new"
+          sort -k2 "$work/SHA256SUMS.new" -o "$work/SHA256SUMS"
+          gh release upload "$tag" "$work/SHA256SUMS" -R "$GITHUB_REPOSITORY" --clobber
 
   publish:
-    name: GitHub release
-    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
-    needs: [binaries, macos]
+    name: GitHub release assets (Linux + Windows)
+    if: startsWith(inputs.tag || github.ref_name, 'v')
+    needs: [binaries]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -151,22 +185,36 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Download archives
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
           merge-multiple: true
 
-      - name: Generate checksums
-        working-directory: dist
+      - name: Refresh SHA256SUMS (keep other platform entries such as macOS)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          sha256sum * > SHA256SUMS
-          cat SHA256SUMS
+          tag="$RELEASE_TAG"
+          work="$(mktemp -d)"
+          existing=""
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            existing="$(gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$work" --clobber 2>/dev/null && echo "$work/SHA256SUMS" || true)"
+          fi
+          : > "$work/SHA256SUMS.new"
+          if [ -n "$existing" ] && [ -f "$existing" ]; then
+            cp "$existing" "$work/SHA256SUMS.new"
+            for file in dist/*; do
+              [ -f "$file" ] || continue
+              grep -v -F "  $(basename "$file")" "$work/SHA256SUMS.new" > "$work/tmp" || true
+              mv "$work/tmp" "$work/SHA256SUMS.new"
+            done
+          fi
+          (cd dist && for file in *; do [ "$file" = "SHA256SUMS" ] || sha256sum "$file"; done) >> "$work/SHA256SUMS.new"
+          sort -k2 "$work/SHA256SUMS.new" -o dist/SHA256SUMS
+          cat dist/SHA256SUMS
 
       - name: Attest build provenance for release archives
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -176,11 +224,12 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           set -euo pipefail
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" dist/* --clobber
+          tag="$RELEASE_TAG"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* -R "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$TAG" dist/* --title "booking-kit $TAG" --generate-notes
+            gh release create "$tag" dist/* -R "$GITHUB_REPOSITORY" --title "booking-kit $tag" --generate-notes
           fi
