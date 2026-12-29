@@ -11,7 +11,7 @@ It is deliberately general: a hotel room, a restaurant table, a hairdresser, a p
 meeting room or a rental car are all *a resource with a schedule and a capacity that can be
 reserved*.
 
-> **Version 1.2.0** - the public Rust API and the HTTP contract (`openapi.json` 1.2.0) are frozen
+> **Version 1.3.0** - the public Rust API and the HTTP contract (`openapi.json` 1.3.0) are frozen
 > under semver. MSRV: Rust 1.94.
 
 ## What it does
