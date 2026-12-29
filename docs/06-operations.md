@@ -28,12 +28,14 @@ Every `v*` tag publishes verifiable artifacts from GitHub Actions:
   `postgres://` URL in `DATABASE_URL`. Linux binaries are built on Ubuntu 22.04 (glibc 2.35+).
   Verify checksums with `sha256sum -c SHA256SUMS --ignore-missing` and provenance with
   `gh attestation verify <archive> --repo manustik/booking-kit`.
-  Linux and Windows archives plus `SHA256SUMS` are published immediately by a release job that
-  does not wait for macOS. The macOS archives are built in a separate best-effort job (hosted
-  macOS runners for public repositories can queue for a long time or be cancelled); when it
-  completes it uploads the darwin archives and refreshes `SHA256SUMS`. The workflow can be
-  re-run for an existing tag without moving it:
-  `gh workflow run release.yml --ref main -f tag=vX.Y.Z` (rebuilds and re-attaches assets).
+  `Release binaries` publishes Linux and Windows archives plus `SHA256SUMS` without waiting for
+  macOS. The darwin archives are built by the separate `Release binaries (macOS)` workflow
+  (hosted macOS runners for public repositories can queue for a long time or be cancelled); when
+  it completes it uploads both darwin archives and refreshes `SHA256SUMS` in the same release.
+  Both workflows accept a `tag` input so an existing release can be rebuilt/re-attached without
+  moving the tag:
+  `gh workflow run release.yml --ref main -f tag=vX.Y.Z` and
+  `gh workflow run macos-binaries.yml --ref main -f tag=vX.Y.Z`.
 - **Container image** (`container.yml`): `ghcr.io/manustik/bookingd:<version>` (also
   `<major>.<minor>` and `latest`) for `linux/amd64` and `linux/arm64`, built with Buildx
   SBOM + provenance attestations and signed keyless with cosign:

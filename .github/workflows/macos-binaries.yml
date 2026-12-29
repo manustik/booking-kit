@@ -1,0 +1,103 @@
+name: Release binaries (macOS)
+
+# macOS archives are built by a separate workflow because GitHub-hosted macOS runners for public
+# repositories can queue for a long time or be cancelled; the Linux/Windows release workflow must
+# not depend on them. This workflow uploads the darwin archives to the release and refreshes
+# SHA256SUMS when it completes.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to build and attach macOS binaries to (e.g. v1.3.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-binaries-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: binaries macOS (aarch64 + x86_64)
+    runs-on: macos-latest
+    timeout-minutes: 40
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Install Rust toolchain (1.100.1) with both Apple targets
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-macos
+
+      - name: Build and package both darwin targets
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          case "$RELEASE_TAG" in
+            v*) version="${RELEASE_TAG#v}" ;;
+            *) version="dev-${GITHUB_SHA::7}" ;;
+          esac
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p booking-http --bin bookingd \
+              --features store-postgres --target "$target"
+            name="bookingd-v${version}-${target}"
+            stage="dist/${name}"
+            mkdir -p "$stage"
+            cp "target/${target}/release/bookingd" "$stage/"
+            cp LICENSE README.md "$stage/"
+            tar -C dist -czf "dist/${name}.tar.gz" "$name"
+          done
+          ls -l dist
+
+      - name: Attest macOS archives
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: "dist/*.tar.gz"
+
+      - name: Attach macOS archives and refresh SHA256SUMS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          tag="$RELEASE_TAG"
+          work="$(mktemp -d)"
+          if ! gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            for attempt in $(seq 1 30); do
+              if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then break; fi
+              sleep 10
+            done
+          fi
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.tar.gz -R "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$tag" dist/*.tar.gz -R "$GITHUB_REPOSITORY" --title "booking-kit $tag" --generate-notes
+          fi
+          existing="$(gh release download "$tag" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -D "$work" --clobber 2>/dev/null && echo "$work/SHA256SUMS" || true)"
+          : > "$work/SHA256SUMS.new"
+          if [ -n "$existing" ] && [ -f "$existing" ]; then
+            grep -v -E 'apple-darwin' "$existing" > "$work/SHA256SUMS.new" || true
+          fi
+          (cd dist && sha256sum *.tar.gz) >> "$work/SHA256SUMS.new"
+          sort -k2 "$work/SHA256SUMS.new" -o "$work/SHA256SUMS"
+          gh release upload "$tag" "$work/SHA256SUMS" -R "$GITHUB_REPOSITORY" --clobber

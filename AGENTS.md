@@ -111,8 +111,10 @@ match the utoipa annotations.
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
 - Releases: bump the workspace version (`Cargo.toml`), `CHANGELOG.md`, `openapi.json`, README /
   docs-site version mentions; merge the release PR; tag `vX.Y.Z`. The tag triggers `release.yml`
-  (binaries for Linux/macOS/Windows + `SHA256SUMS` + provenance attestations + GitHub release) and
-  `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run `publish.yml`
-  with `tag=vX.Y.Z` for crates.io. Details in `docs/06-operations.md#release-artifacts-and-verification`.
+  (Linux/Windows binaries + `SHA256SUMS` + provenance attestations + GitHub release),
+  `macos-binaries.yml` (darwin archives, attached to the same release when the runner is
+  available) and `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run
+  `publish.yml` with `tag=vX.Y.Z` for crates.io. Both binary workflows accept a `tag` input for
+  re-runs. Details in `docs/06-operations.md#release-artifacts-and-verification`.
 - Follow `SECURITY.md` for vulnerabilities: report privately, never open a public issue with
   exploit details.
