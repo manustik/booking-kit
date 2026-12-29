@@ -6,8 +6,9 @@ A complete, runnable vertical product built on **booking-kit** (`bookingd`), the
 **booking-kit-companion** (signed webhooks, reminders, iCal) and a small product layer:
 
 - **Public booking site** (`public/`): static HTML/CSS/JS (no framework, no external assets, strict
-  CSP) served by the product server — date + duration picker, per-court slot board with prices,
-  checkout modal and confirmation screen.
+  CSP) served by the product server - day strip + duration picker, per-court tabs, time-of-day
+  filters, slot board with prices, ticket-style checkout modal, confirmation screen, booking
+  self-service and the admin view.
 - **Product API** (`server.mjs`, Node standard library only): prices, checkout orchestration,
   order storage, companion webhook verification and admin endpoints.
 - **Booking kernel** (`bookingd`, SQLite or PostgreSQL): resources, schedules, availability, holds,

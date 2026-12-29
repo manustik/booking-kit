@@ -3,147 +3,299 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Pista Pádel Club — book a court</title>
-  <meta name="description" content="Reference padel club booking product built on booking-kit.">
+  <title>Pista Pádel Club — book a court in Madrid</title>
+  <meta name="description" content="Pista Pádel Club — book a padel court in Madrid in seconds. Reference product built on booking-kit.">
+  <meta name="theme-color" content="#051310">
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/styles.css">
   <script src="/app.js" defer></script>
 </head>
 <body>
+  <div class="bg-orbs" aria-hidden="true"><span></span><span></span><span></span></div>
+
   <header class="site-header">
-    <a class="brand" href="#book" data-nav="book" aria-label="Pista Pádel Club home">
-      <span class="brand-mark" aria-hidden="true">
-        <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
-          <circle cx="13" cy="15" r="9" stroke="currentColor" stroke-width="2.2"/>
-          <path d="M15.5 8.5c4.5.6 8 3.8 8.8 7.8" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-          <circle cx="23.5" cy="8" r="3" fill="currentColor"/>
-        </svg>
-      </span>
-      <span class="brand-text"><strong>PISTA</strong><small>Pádel Club</small></span>
-    </a>
-    <nav class="tabs" aria-label="Sections">
-      <button type="button" class="tab is-active" data-nav="book">Book a court</button>
-      <button type="button" class="tab" data-nav="manage">My booking</button>
-      <button type="button" class="tab" data-nav="admin">Admin</button>
-    </nav>
+    <div class="header-inner">
+      <a class="brand" href="#" data-nav="book" aria-label="Pista Pádel Club — home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="24" height="24" fill="none">
+            <circle cx="13" cy="16" r="8.5" stroke="currentColor" stroke-width="2.4"/>
+            <path d="M15.5 9.5c4.2.5 7.4 3.3 8.2 6.8" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
+            <circle cx="23.5" cy="9" r="2.9" fill="currentColor"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <strong>PISTA</strong>
+          <small>Pista Pádel Club</small>
+        </span>
+      </a>
+
+      <nav class="nav-pills" aria-label="Primary navigation">
+        <button type="button" class="nav-pill is-active" data-nav="book">Book a court</button>
+        <button type="button" class="nav-pill" data-nav="manage">My booking</button>
+        <button type="button" class="nav-pill" data-nav="admin">Admin</button>
+      </nav>
+
+      <div class="header-status" aria-label="Opening hours">
+        <span class="pulse-dot" aria-hidden="true"></span>
+        <span>Open 07:00 – 23:00</span>
+      </div>
+    </div>
   </header>
 
-  <main>
-    <section id="view-book" class="view is-active" aria-labelledby="book-title">
+  <main class="page">
+    <!-- ================= BOOK ================= -->
+    <section id="view-book" class="view is-active" aria-labelledby="hero-title">
       <div class="hero">
-        <div>
-          <p class="eyebrow">Pista Pádel Club · Madrid · 3 courts</p>
-          <h1 id="book-title">Court time, <em>served.</em></h1>
-          <p class="lede">60 or 90 minute games from 07:00 to 23:00. Pick a slot, pay with the demo card and get your booking reference instantly.</p>
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> Pista Pádel Club · Madrid · 3 courts</p>
+          <h1 id="hero-title">Book the court.<br><span class="grad">Own the game.</span></h1>
+          <p class="lede">Three floodlit padel courts in the heart of Madrid, open 07:00 to 23:00. Pick a slot, check out in seconds and get your booking reference instantly.</p>
+          <div class="hero-actions">
+            <button type="button" class="btn btn-primary btn-lg" id="hero-book">
+              Choose a time
+              <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M4 10h11m0 0-4-4m4 4-4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </button>
+            <button type="button" class="btn btn-ghost btn-lg" data-nav="manage">I have a booking</button>
+          </div>
+          <dl class="hero-stats">
+            <div><dt>Courts</dt><dd>3 floodlit</dd></div>
+            <div><dt>Matches</dt><dd>60 / 90 min</dd></div>
+            <div><dt>From</dt><dd>€7 off-peak</dd></div>
+            <div><dt>Confirmation</dt><dd>Instant</dd></div>
+          </dl>
         </div>
-        <ul class="hero-points" aria-label="Highlights">
-          <li>Instant confirmation</li>
-          <li>Free cancellation online</li>
-          <li>Demo payments only</li>
-        </ul>
+
+        <div class="hero-visual" aria-hidden="true">
+          <div class="court-art">
+            <svg viewBox="0 0 520 420" role="presentation">
+              <defs>
+                <linearGradient id="courtSurface" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#123d33"/>
+                  <stop offset="1" stop-color="#071d18"/>
+                </linearGradient>
+                <linearGradient id="courtLine" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#d5ff7a"/>
+                  <stop offset="1" stop-color="#5fe3cf"/>
+                </linearGradient>
+                <radialGradient id="ballGlow" cx="50%" cy="50%" r="50%">
+                  <stop offset="0" stop-color="#c8f560" stop-opacity=".9"/>
+                  <stop offset="1" stop-color="#c8f560" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+              <rect x="34" y="26" width="452" height="368" rx="30" fill="url(#courtSurface)" stroke="#2a6253"/>
+              <rect x="74" y="62" width="372" height="296" rx="6" fill="none" stroke="url(#courtLine)" stroke-width="3"/>
+              <line x1="260" y1="62" x2="260" y2="358" stroke="#d5ff7a" stroke-opacity=".55" stroke-width="3" stroke-dasharray="10 10"/>
+              <line x1="74" y1="210" x2="446" y2="210" stroke="#5fe3cf" stroke-opacity=".6" stroke-width="2"/>
+              <line x1="188" y1="62" x2="188" y2="358" stroke="#d5ff7a" stroke-opacity=".28" stroke-width="2"/>
+              <line x1="332" y1="62" x2="332" y2="358" stroke="#d5ff7a" stroke-opacity=".28" stroke-width="2"/>
+              <rect x="74" y="124" width="114" height="172" fill="none" stroke="#d5ff7a" stroke-opacity=".35" stroke-width="2"/>
+              <rect x="332" y="124" width="114" height="172" fill="none" stroke="#d5ff7a" stroke-opacity=".35" stroke-width="2"/>
+              <circle cx="368" cy="136" r="70" fill="url(#ballGlow)"/>
+              <circle cx="368" cy="136" r="17" fill="#c8f560"/>
+              <path d="M354 127c8 3 16 11 20 22" stroke="#0b2a22" stroke-opacity=".45" stroke-width="2.4" fill="none"/>
+            </svg>
+          </div>
+          <div class="float-chip float-chip-a"><span class="chip-icon">⚡</span><div><strong>Instant booking</strong><small>Hold → pay → confirmed</small></div></div>
+          <div class="float-chip float-chip-b"><span class="chip-icon">📍</span><div><strong>Madrid · Europe/Madrid</strong><small>3 courts · floodlit</small></div></div>
+          <div class="float-chip float-chip-c"><span class="chip-icon">🌙</span><div><strong>Peak pricing</strong><small>Weekends &amp; weekdays from 18:00</small></div></div>
+        </div>
       </div>
 
-      <div class="panel toolbar">
-        <label class="field">
-          <span>Date</span>
-          <input id="date-input" type="date">
-        </label>
-        <div class="field">
-          <span>Duration</span>
-          <div class="segmented" id="duration-group" role="group" aria-label="Duration">
-            <button type="button" data-duration="60" class="is-active">60 min</button>
-            <button type="button" data-duration="90">90 min</button>
+      <div id="booking" class="booking-shell">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow"><span class="eyebrow-dot"></span> Live availability</p>
+            <h2>Pick a date and time</h2>
           </div>
+          <p class="section-note">Prices switch to peak on weekends and weekdays from 18:00. Availability comes live from <code>bookingd</code>.</p>
         </div>
-        <div class="toolbar-side">
-          <span id="price-legend" class="muted small"></span>
-          <button type="button" id="refresh-availability" class="btn btn-ghost">Refresh</button>
+
+        <div class="panel booking-panel">
+          <div class="booking-top">
+            <div class="date-block">
+              <div class="block-head">
+                <span class="block-label">Date</span>
+                <span class="muted small" id="date-range-label"></span>
+              </div>
+              <div class="date-strip-wrap">
+                <button type="button" class="icon-btn" id="date-prev" aria-label="Previous days">
+                  <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M12.5 4.5 7 10l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <div class="date-strip" id="date-strip" role="group" aria-label="Choose a date"></div>
+                <button type="button" class="icon-btn" id="date-next" aria-label="Next days">
+                  <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="M7.5 4.5 13 10l-5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <div class="duration-block">
+              <div class="block-head">
+                <span class="block-label">Match length</span>
+                <span class="muted small" id="price-legend">60 min: €7 off-peak / €11 peak · 90 min: €10 off-peak / €16 peak</span>
+              </div>
+              <div class="duration-toggle" id="duration-group" role="group" aria-label="Match duration">
+                <button type="button" data-duration="60" class="is-active">
+                  <strong>60 min</strong>
+                  <small>from €7</small>
+                </button>
+                <button type="button" data-duration="90">
+                  <strong>90 min</strong>
+                  <small>from €10</small>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div class="court-tabs" id="court-tabs" role="tablist" aria-label="Choose a court"></div>
+
+          <div class="slot-toolbar">
+            <div class="time-filters" id="time-filters" role="group" aria-label="Filter by time of day"></div>
+            <div class="slot-toolbar-right">
+              <button type="button" class="btn btn-ghost btn-sm" id="refresh-availability">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                Refresh
+              </button>
+            </div>
+          </div>
+
+          <div id="availability-status" class="notice" role="status" hidden></div>
+          <div id="slot-board" class="slot-board" aria-live="polite"></div>
         </div>
+
+        <article id="confirmation" class="confirmation" hidden aria-live="polite">
+          <div class="confirmation-check" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="30" height="30" fill="none"><path d="m5 12.5 4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div class="confirmation-body">
+            <p class="eyebrow"><span class="eyebrow-dot"></span> Booking confirmed</p>
+            <h2 id="confirmation-title">You're on court.</h2>
+            <p id="confirmation-detail" class="muted"></p>
+            <div class="reference-box">
+              <div>
+                <span class="block-label">Booking reference</span>
+                <strong id="confirmation-reference" class="reference-code"></strong>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="copy-reference">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="7" y="7" width="9" height="10" rx="2" stroke="currentColor" stroke-width="1.7"/><path d="M5 13V5a2 2 0 0 1 2-2h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                Copy
+              </button>
+            </div>
+            <dl class="confirm-grid" id="confirmation-grid"></dl>
+            <div class="confirmation-actions">
+              <button type="button" class="btn btn-primary" id="confirmation-manage">Manage this booking</button>
+              <button type="button" class="btn btn-ghost" id="confirmation-new">Book another court</button>
+            </div>
+          </div>
+        </article>
+
+        <p class="footnote">
+          <svg viewBox="0 0 20 20" width="14" height="14" fill="none" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.7 2.5 6.6 6 8 3.5-1.4 6-4.3 6-8V5l-6-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="m7.5 10 1.8 1.8 3.4-3.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Demo checkout: use card <code>4242 4242 4242 4242</code>, any future <code>MM/YY</code> and any 3 digits. No real charge, no card data stored.
+        </p>
       </div>
-
-      <div id="availability-status" class="notice" role="status" hidden></div>
-      <div id="courts-board" class="courts-board" aria-live="polite"></div>
-
-      <article id="confirmation" class="confirmation" hidden aria-live="polite">
-        <div class="confirmation-icon" aria-hidden="true">✓</div>
-        <div class="confirmation-body">
-          <p class="eyebrow">Booking confirmed</p>
-          <h2 id="confirmation-title"></h2>
-          <p id="confirmation-detail" class="muted"></p>
-          <dl class="confirm-grid" id="confirmation-grid"></dl>
-          <div class="confirmation-actions">
-            <button type="button" class="btn btn-primary" id="confirmation-manage">Manage this booking</button>
-            <button type="button" class="btn btn-ghost" id="confirmation-new">Book another court</button>
-          </div>
-        </div>
-      </article>
-
-      <p class="footnote">Payments are simulated: use card <code>4242 4242 4242 4242</code>, any future <code>MM/YY</code> and any 3 digits. No real charge, no card data stored.</p>
     </section>
 
+    <!-- ================= MANAGE ================= -->
     <section id="view-manage" class="view" aria-labelledby="manage-title">
-      <div class="hero compact">
+      <div class="section-head manage-head">
         <div>
-          <p class="eyebrow">Manage booking</p>
-          <h1 id="manage-title">Your <em>court</em> is waiting.</h1>
-          <p class="lede">Enter the reference from your confirmation (for example <code>PAD-7K2M9Q</code>) and the email used at checkout.</p>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> My booking</p>
+          <h2 id="manage-title">Your court is waiting.</h2>
+          <p class="section-note">Enter the reference from your confirmation and the email used at checkout to view or cancel your booking.</p>
         </div>
       </div>
-      <div class="panel">
-        <form id="manage-form" class="form-grid" novalidate>
-          <label class="field">
-            <span>Booking reference</span>
-            <input id="manage-reference" name="reference" placeholder="PAD-XXXXXX" autocomplete="off" required>
-          </label>
-          <label class="field">
-            <span>Email</span>
-            <input id="manage-email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
-          </label>
-          <div class="field field-action">
-            <span aria-hidden="true">&nbsp;</span>
-            <button type="submit" class="btn btn-primary">Find booking</button>
+
+      <div class="manage-layout">
+        <div class="panel form-panel">
+          <form id="manage-form" class="form-stack" novalidate>
+            <label class="field">
+              <span class="field-label">Booking reference</span>
+              <span class="input-wrap">
+                <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h7A2.5 2.5 0 0 1 16 6.5v7a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 13.5v-7Z" stroke="currentColor" stroke-width="1.6"/><path d="M7.5 9h5M7.5 12h3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+                <input id="manage-reference" name="reference" placeholder="PAD-XXXXXX" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+              </span>
+            </label>
+            <label class="field">
+              <span class="field-label">Email</span>
+              <span class="input-wrap">
+                <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="3" y="5" width="14" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="m4 6.5 6 4.5 6-4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <input id="manage-email" name="email" type="email" placeholder="you@example.com" autocomplete="email" required>
+              </span>
+            </label>
+            <button type="submit" class="btn btn-primary btn-block">Find booking</button>
+          </form>
+          <div id="manage-error" class="notice notice-error" role="alert" hidden></div>
+          <ul class="tips-list">
+            <li>Reference starts with <code>PAD-</code> (for example <code>PAD-7K2M9Q</code>).</li>
+            <li>Use the same email address you entered at checkout.</li>
+            <li>Cancel any time before the match starts — the slot is released immediately.</li>
+          </ul>
+        </div>
+
+        <div class="panel result-panel">
+          <div id="manage-result">
+            <div class="empty-state">
+              <span class="empty-icon" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="42" height="42" fill="none"><circle cx="24" cy="24" r="20" stroke="currentColor" stroke-width="1.6" stroke-dasharray="4 5"/><path d="M17 24h14M24 17v14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+              </span>
+              <strong>No booking loaded yet</strong>
+              <p>Your booking details will appear here once you search with your reference and email.</p>
+            </div>
           </div>
-        </form>
-        <div id="manage-error" class="notice notice-error" role="alert" hidden></div>
-        <div id="manage-result" class="manage-result"></div>
+        </div>
       </div>
     </section>
 
+    <!-- ================= ADMIN ================= -->
     <section id="view-admin" class="view" aria-labelledby="admin-title">
-      <div class="hero compact">
+      <div class="section-head manage-head">
         <div>
-          <p class="eyebrow">Front desk</p>
-          <h1 id="admin-title">Day <em>schedule</em> &amp; signals.</h1>
-          <p class="lede">Live view of bookings from booking-kit and notifications delivered by booking-kit-companion (signed webhooks and reminders).</p>
+          <p class="eyebrow"><span class="eyebrow-dot"></span> Front desk</p>
+          <h2 id="admin-title">Day schedule &amp; signals.</h2>
+          <p class="section-note">Live bookings from <code>bookingd</code> and signed webhooks/reminders delivered by <code>booking-kit-companion</code>.</p>
         </div>
       </div>
-      <div class="panel toolbar">
-        <label class="field">
-          <span>Admin token</span>
-          <input id="admin-token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN (if set)">
+
+      <div class="panel admin-toolbar">
+        <label class="field admin-token-field">
+          <span class="field-label">Admin token</span>
+          <span class="input-wrap">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="4" y="9" width="12" height="8" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M7 9V6.5a3 3 0 0 1 6 0V9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <input id="admin-token" type="password" autocomplete="off" placeholder="ADMIN_TOKEN">
+          </span>
         </label>
-        <label class="field">
-          <span>Day</span>
-          <input id="admin-date" type="date">
+        <label class="field admin-date-field">
+          <span class="field-label">Day</span>
+          <span class="input-wrap">
+            <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="3.5" y="5" width="13" height="11" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M3.5 8.5h13M7 3.5v3M13 3.5v3" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <input id="admin-date" type="date">
+          </span>
         </label>
-        <div class="toolbar-side">
-          <button type="button" id="admin-refresh" class="btn btn-primary">Load day</button>
-        </div>
+        <button type="button" id="admin-refresh" class="btn btn-primary">
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 4v3.5h-3.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          Load day
+        </button>
       </div>
+
       <div id="admin-error" class="notice notice-error" role="alert" hidden></div>
       <div id="admin-summary" class="cards"></div>
+
       <div class="admin-grid">
         <div class="panel">
           <div class="panel-head">
-            <h2>Day schedule</h2>
-            <span id="admin-bookings-meta" class="muted small"></span>
+            <div>
+              <h3>Day schedule</h3>
+              <span id="admin-bookings-meta" class="muted small"></span>
+            </div>
           </div>
           <div id="admin-bookings" class="table-wrap"></div>
         </div>
         <div class="panel">
           <div class="panel-head">
-            <h2>Notifications</h2>
-            <span class="muted small">webhooks + reminders from companion</span>
+            <div>
+              <h3>Notifications</h3>
+              <span class="muted small">webhooks + reminders from companion</span>
+            </div>
           </div>
           <div id="admin-notifications" class="notif-list"></div>
         </div>
@@ -151,51 +303,88 @@
     </section>
   </main>
 
+  <footer class="site-footer">
+    <div class="footer-inner">
+      <div class="footer-brand">
+        <span class="brand-mark brand-mark-sm" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="16" height="16" fill="none"><circle cx="13" cy="16" r="8.5" stroke="currentColor" stroke-width="2.4"/><circle cx="23.5" cy="9" r="2.9" fill="currentColor"/></svg>
+        </span>
+        <span>Pista Pádel Club — reference product on <strong>booking-kit</strong> + <strong>booking-kit-companion</strong></span>
+      </div>
+      <div class="footer-links">
+        <a href="https://github.com/manustik/booking-kit/tree/main/examples/padel-club" target="_blank" rel="noreferrer">Source</a>
+        <a href="https://manustik.github.io/booking-kit/" target="_blank" rel="noreferrer">Docs</a>
+        <span id="footer-status" class="footer-status">demo</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ================= CHECKOUT MODAL ================= -->
   <div id="checkout-modal" class="modal" hidden>
     <div class="modal-backdrop" data-close-modal></div>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
-      <button type="button" class="modal-close" data-close-modal aria-label="Close checkout">×</button>
-      <p class="eyebrow">Checkout</p>
-      <h2 id="checkout-title">Confirm your court</h2>
-      <div id="checkout-summary" class="checkout-summary"></div>
-      <form id="checkout-form" class="stack" novalidate>
-        <div class="form-grid two">
+      <button type="button" class="modal-close" data-close-modal aria-label="Close checkout">
+        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <div class="checkout-grid">
+        <aside class="ticket">
+          <p class="eyebrow"><span class="eyebrow-dot"></span> Checkout</p>
+          <h2 id="checkout-title">Complete your court</h2>
+          <div id="checkout-summary" class="ticket-body"></div>
+          <div class="ticket-note">
+            <svg viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><circle cx="10" cy="10" r="7.5" stroke="currentColor" stroke-width="1.6"/><path d="M10 6.5v4M10 13.3v.2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+            Your slot is held for 10 minutes while the demo payment completes.
+          </div>
+        </aside>
+
+        <form id="checkout-form" class="checkout-form" novalidate>
+          <div class="form-section-title">Player details</div>
+          <div class="form-row two">
+            <label class="field">
+              <span class="field-label">Full name</span>
+              <input id="checkout-name" name="name" autocomplete="name" placeholder="Alex Padel" required maxlength="80">
+            </label>
+            <label class="field">
+              <span class="field-label">Email</span>
+              <input id="checkout-email" name="email" type="email" autocomplete="email" placeholder="alex@example.com" required maxlength="254">
+            </label>
+          </div>
+
+          <div class="form-section-title">Payment <span class="demo-tag">Demo</span></div>
           <label class="field">
-            <span>Full name</span>
-            <input id="checkout-name" name="name" autocomplete="name" placeholder="Alex Padel" required maxlength="80">
+            <span class="field-label">Card number</span>
+            <span class="input-wrap card-input-wrap">
+              <svg viewBox="0 0 20 20" width="17" height="17" fill="none" aria-hidden="true"><rect x="2.5" y="5" width="15" height="10" rx="2" stroke="currentColor" stroke-width="1.6"/><path d="M2.5 8.5h15" stroke="currentColor" stroke-width="1.6"/></svg>
+              <input id="checkout-card" name="card_number" inputmode="numeric" autocomplete="cc-number" placeholder="4242 4242 4242 4242" maxlength="23" required>
+              <span class="card-hint">4242</span>
+            </span>
           </label>
-          <label class="field">
-            <span>Email</span>
-            <input id="checkout-email" name="email" type="email" autocomplete="email" placeholder="alex@example.com" required maxlength="254">
-          </label>
-        </div>
-        <label class="field">
-          <span>Card number <small class="muted">(demo: 4242 4242 4242 4242)</small></span>
-          <input id="checkout-card" name="card_number" inputmode="numeric" autocomplete="off" placeholder="4242 4242 4242 4242" maxlength="23" required>
-        </label>
-        <div class="form-grid two">
-          <label class="field">
-            <span>Expiry (MM/YY)</span>
-            <input id="checkout-expiry" name="expiry" inputmode="numeric" autocomplete="off" placeholder="12/34" maxlength="5" required>
-          </label>
-          <label class="field">
-            <span>CVC</span>
-            <input id="checkout-cvc" name="cvc" inputmode="numeric" autocomplete="off" placeholder="123" maxlength="4" required>
-          </label>
-        </div>
-        <div id="checkout-error" class="notice notice-error" role="alert" hidden></div>
-        <div class="checkout-actions">
-          <button type="button" class="btn btn-ghost" data-close-modal>Cancel</button>
-          <button type="submit" id="pay-button" class="btn btn-primary">Pay &amp; confirm</button>
-        </div>
-        <p class="muted small">Simulated payment for this reference product; no real charge is made and card details are never stored or logged.</p>
-      </form>
+          <div class="form-row two">
+            <label class="field">
+              <span class="field-label">Expiry</span>
+              <input id="checkout-expiry" name="expiry" inputmode="numeric" autocomplete="cc-exp" placeholder="MM/YY" maxlength="5" required>
+            </label>
+            <label class="field">
+              <span class="field-label">CVC</span>
+              <input id="checkout-cvc" name="cvc" inputmode="numeric" autocomplete="cc-csc" placeholder="123" maxlength="4" required>
+            </label>
+          </div>
+
+          <div id="checkout-error" class="notice notice-error" role="alert" hidden></div>
+
+          <button type="submit" id="pay-button" class="btn btn-primary btn-lg btn-block">
+            <span id="pay-label">Pay &amp; confirm</span>
+            <svg viewBox="0 0 20 20" width="16" height="16" fill="none" aria-hidden="true"><path d="M4 10h11m0 0-4-4m4 4-4 4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+          <p class="secure-note">
+            <svg viewBox="0 0 20 20" width="13" height="13" fill="none" aria-hidden="true"><path d="M10 2.5 4 5v4.5c0 3.7 2.5 6.6 6 8 3.5-1.4 6-4.3 6-8V5l-6-2.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
+            Simulated payment for this reference product. No real charge is made and card details are never stored or logged.
+          </p>
+        </form>
+      </div>
     </div>
   </div>
 
-  <footer class="site-footer">
-    <span>Pista Pádel Club · reference product on <strong>booking-kit</strong> + <strong>booking-kit-companion</strong></span>
-    <span class="muted" id="footer-status">demo</span>
-  </footer>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 </body>
 </html>
