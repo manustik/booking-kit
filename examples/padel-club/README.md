@@ -1,5 +1,7 @@
 # Pista Pádel Club — reference product on booking-kit
 
+![Pista Pádel Club booking UI](../../docs-site/src/assets/pista-padel.png)
+
 A complete, runnable vertical product built on **booking-kit** (`bookingd`), the optional
 **booking-kit-companion** (signed webhooks, reminders, iCal) and a small product layer:
 

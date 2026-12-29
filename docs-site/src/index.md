@@ -65,6 +65,8 @@ For a complete vertical product reference, see
 padel court booking site with pricing, simulated card payments, cancellation, companion webhooks
 and reminders, an admin day view and a Docker Compose stack.
 
+![Pista Pádel Club booking page](assets/pista-padel.png)
+
 ## Crates
 
 | Crate | Responsibility |
