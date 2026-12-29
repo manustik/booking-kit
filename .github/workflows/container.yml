@@ -3,7 +3,16 @@ name: Container image
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".github/workflows/container.yml"
   workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to rebuild/push the image for (e.g. v1.3.0). Leave empty for PR validation."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -11,14 +20,14 @@ permissions:
   id-token: write
 
 concurrency:
-  group: container-${{ github.ref }}
+  group: container-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
   bookingd:
     name: bookingd image
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -27,16 +36,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ inputs.tag || github.ref }}
           persist-credentials: false
 
-      - name: Set up QEMU (for linux/arm64)
+      - name: Set up QEMU (arm64 runtime stage only; the Rust build cross-compiles natively)
         uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.10.0
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.5.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -44,17 +55,26 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.7.0
         with:
           images: ghcr.io/${{ github.repository_owner }}/bookingd
           tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=semver,pattern={{version}},value=${{ inputs.tag || github.ref_name }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ inputs.tag || github.ref_name }}
+            type=raw,value=latest,enable=${{ github.ref_type == 'tag' || inputs.tag != '' }}
+
+      - name: Build multi-arch image (PR validation, no push)
+        if: github.event_name == 'pull_request'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.10.0
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          outputs: type=cacheonly
 
       - name: Build and push bookingd (multi-arch, SBOM + provenance)
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.10.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -65,9 +85,11 @@ jobs:
           sbom: true
 
       - name: Install cosign
+        if: github.event_name != 'pull_request'
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Sign image digest (keyless OIDC)
+        if: github.event_name != 'pull_request'
         env:
           IMAGE: ghcr.io/${{ github.repository_owner }}/bookingd
         run: cosign sign --yes "${IMAGE}@${{ steps.build.outputs.digest }}"
