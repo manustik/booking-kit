@@ -291,6 +291,15 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Validate observability stack configuration
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml -f observability/docker-compose.observability.yml config --quiet
+          docker run --rm --entrypoint promtool \
+            -v "$PWD/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
+            -v "$PWD/observability/alerts.yml:/etc/prometheus/alerts.yml:ro" \
+            prom/prometheus:latest check config /etc/prometheus/prometheus.yml
+
       - name: Build bookingd image
         run: docker build -t bookingd:ci .
 

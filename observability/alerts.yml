@@ -1,0 +1,45 @@
+groups:
+  - name: bookingd
+    rules:
+      - alert: BookingdDown
+        expr: up{job="bookingd"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "bookingd is down"
+          description: "Prometheus cannot scrape {{ $labels.instance }} for 1 minute."
+
+      - alert: BookingdHighErrorRate
+        expr: |
+          sum(rate(bookingd_http_responses_total{class="5xx"}[2m]))
+            /
+          clamp_min(sum(rate(bookingd_http_requests_total[2m])), 0.001)
+            > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "bookingd 5xx error rate above 5%"
+          description: "5xx responses are {{ $value | humanizePercentage }} of requests over the last 2 minutes."
+
+      - alert: BookingdHighLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(bookingd_http_request_duration_seconds_bucket[5m]))
+          ) > 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "bookingd p95 latency above 1s"
+          description: "p95 request latency is {{ $value | humanizeDuration }} over the last 5 minutes."
+
+      - alert: BookingdElevated4xx
+        expr: sum(rate(bookingd_http_responses_total{class="4xx"}[5m])) > 1
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "bookingd is returning a sustained 4xx rate"
+          description: "4xx responses are {{ $value | humanize }} per second over the last 5 minutes (rate limiting, auth failures or client bugs)."

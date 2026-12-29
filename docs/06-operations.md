@@ -114,6 +114,13 @@ command is safe to run online (short transactions, no table locks beyond row loc
   Prometheus `/metrics` and stdout logs).
 - **Health** - `GET /healthz` (process up) for liveness; `GET /readyz` (runs `SELECT 1` against the
   store; `503` problem+json when unreachable) for readiness.
+- **Local observability stack**: [`observability/`](../observability/README.md) contains a ready-made
+  Compose overlay with Prometheus (scraping `/metrics`, with alert rules for downtime, 5xx rate,
+  p95 latency and elevated 4xx), Grafana (provisioned `bookingd overview` dashboard), Tempo +
+  OpenTelemetry Collector (OTLP traces), and Loki + Grafana Alloy (Docker JSON logs). Start it with
+  `docker compose -f docker-compose.yml -f observability/docker-compose.observability.yml up -d --build`
+  and open <http://127.0.0.1:3000>. CI validates the Compose overlay and the Prometheus config and
+  rules on every PR.
 
 ## Tuning
 
