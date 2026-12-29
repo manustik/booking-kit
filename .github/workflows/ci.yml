@@ -31,7 +31,6 @@ jobs:
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
         with:
-          toolchain: "1.100.1"
           components: rustfmt, clippy
 
       - name: Cache cargo
@@ -84,8 +83,6 @@ jobs:
       # Minimum supported Rust version declared in Cargo.toml (workspace.package.rust-version).
       - name: Install MSRV toolchain (1.94.0)
         uses: dtolnay/rust-toolchain@8fb61af69707f5f85ec8c197f40cb6180e027d91 # 1.94.0
-        with:
-          toolchain: "1.94.0"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -121,8 +118,6 @@ jobs:
 
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
-        with:
-          toolchain: "1.100.1"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -149,8 +144,6 @@ jobs:
 
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
-        with:
-          toolchain: "1.100.1"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -174,8 +167,6 @@ jobs:
 
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
-        with:
-          toolchain: "1.100.1"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -216,8 +207,6 @@ jobs:
 
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
-        with:
-          toolchain: "1.100.1"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -243,8 +232,6 @@ jobs:
 
       - name: Install nightly Rust toolchain
         uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly
-        with:
-          toolchain: nightly
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -268,8 +255,6 @@ jobs:
 
       - name: Install canonical Rust toolchain (1.100.1)
         uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
-        with:
-          toolchain: "1.100.1"
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
