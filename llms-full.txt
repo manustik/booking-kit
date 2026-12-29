@@ -464,9 +464,11 @@ match the utoipa annotations.
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
 - Releases: bump the workspace version (`Cargo.toml`), `CHANGELOG.md`, `openapi.json`, README /
   docs-site version mentions; merge the release PR; tag `vX.Y.Z`. The tag triggers `release.yml`
-  (binaries for Linux/macOS/Windows + `SHA256SUMS` + provenance attestations + GitHub release) and
-  `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run `publish.yml`
-  with `tag=vX.Y.Z` for crates.io. Details in `docs/06-operations.md#release-artifacts-and-verification`.
+  (Linux/Windows binaries + `SHA256SUMS` + provenance attestations + GitHub release),
+  `macos-binaries.yml` (darwin archives, attached to the same release when the runner is
+  available) and `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run
+  `publish.yml` with `tag=vX.Y.Z` for crates.io. Both binary workflows accept a `tag` input for
+  re-runs. Details in `docs/06-operations.md#release-artifacts-and-verification`.
 - Follow `SECURITY.md` for vulnerabilities: report privately, never open a public issue with
   exploit details.
 
@@ -2180,12 +2182,14 @@ Every `v*` tag publishes verifiable artifacts from GitHub Actions:
   `postgres://` URL in `DATABASE_URL`. Linux binaries are built on Ubuntu 22.04 (glibc 2.35+).
   Verify checksums with `sha256sum -c SHA256SUMS --ignore-missing` and provenance with
   `gh attestation verify <archive> --repo manustik/booking-kit`.
-  Linux and Windows archives plus `SHA256SUMS` are published immediately by a release job that
-  does not wait for macOS. The macOS archives are built in a separate best-effort job (hosted
-  macOS runners for public repositories can queue for a long time or be cancelled); when it
-  completes it uploads the darwin archives and refreshes `SHA256SUMS`. The workflow can be
-  re-run for an existing tag without moving it:
-  `gh workflow run release.yml --ref main -f tag=vX.Y.Z` (rebuilds and re-attaches assets).
+  `Release binaries` publishes Linux and Windows archives plus `SHA256SUMS` without waiting for
+  macOS. The darwin archives are built by the separate `Release binaries (macOS)` workflow
+  (hosted macOS runners for public repositories can queue for a long time or be cancelled); when
+  it completes it uploads both darwin archives and refreshes `SHA256SUMS` in the same release.
+  Both workflows accept a `tag` input so an existing release can be rebuilt/re-attached without
+  moving the tag:
+  `gh workflow run release.yml --ref main -f tag=vX.Y.Z` and
+  `gh workflow run macos-binaries.yml --ref main -f tag=vX.Y.Z`.
 - **Container image** (`container.yml`): `ghcr.io/manustik/bookingd:<version>` (also
   `<major>.<minor>` and `latest`) for `linux/amd64` and `linux/arm64`, built with Buildx
   SBOM + provenance attestations and signed keyless with cosign:
