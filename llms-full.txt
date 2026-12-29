@@ -16,6 +16,17 @@
 [![MSRV](https://img.shields.io/badge/MSRV-1.94-blue.svg)](#workspace)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
+<p align="center">
+  <img src="docs-site/src/assets/social-card.png" alt="booking-kit — headless booking kernel for any resource that can be reserved" width="820">
+</p>
+
+<p align="center">
+  <a href="https://manustik.github.io/booking-kit/">Docs</a> ·
+  <a href="examples/padel-club/README.md">Reference product</a> ·
+  <a href="https://github.com/manustik/booking-kit-companion">Go companion</a> ·
+  <a href="https://github.com/manustik/booking-kit/releases">Releases</a>
+</p>
+
 > Status: **v1.3.0 - stable public API** - `booking-core`, the three stores (memory, SQLite,
 > PostgreSQL), the shared `booking-conformance` suite, the `bookingd` HTTP server (`booking-http`),
 > five runnable vertical examples (`booking-examples`), property tests, fuzz targets and Criterion
@@ -190,6 +201,8 @@ returning `429 rate_limited` with `Retry-After`). Every response carries `x-requ
 live in [`docs/06-operations.md`](docs/06-operations.md).
 
 ## Reference product: Pista Pádel Club
+
+![Pista Pádel Club booking UI](docs-site/src/assets/pista-padel.png)
 
 [`examples/padel-club/`](examples/padel-club/README.md) is a complete vertical product reference on
 top of `bookingd` + `booking-kit-companion`:
