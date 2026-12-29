@@ -9,6 +9,11 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-29
+
+Distribution, observability stack, quality gates and a complete reference product (additive minor
+release; no breaking changes).
+
 ### Added
 
 - **Reference product — Pista Pádel Club** (`examples/padel-club/`): a complete vertical product on
@@ -406,7 +411,8 @@ Initial public release of the pure core and the reference in-memory store.
   races.
 - Apache-2.0 license, design docs in `docs/`, CI workflow, contribution and security policies.
 
-[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/manustik/booking-kit/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/manustik/booking-kit/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/manustik/booking-kit/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/manustik/booking-kit/compare/v1.0.1...v1.1.0
 [1.0.1]: https://github.com/manustik/booking-kit/compare/v1.0.0...v1.0.1
