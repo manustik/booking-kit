@@ -9,3 +9,5 @@
 /mutants.out
 /lcov.info
 /coverage-summary.txt
+/examples/padel-club/data
+/examples/padel-club/.env

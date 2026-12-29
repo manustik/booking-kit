@@ -182,6 +182,24 @@ returning `429 rate_limited` with `Retry-After`). Every response carries `x-requ
 `traceparent` when tracing is enabled). Backup/restore, tuning, observability and security notes
 live in [`docs/06-operations.md`](docs/06-operations.md).
 
+## Reference product: Pista Pádel Club
+
+[`examples/padel-club/`](examples/padel-club/README.md) is a complete vertical product reference on
+top of `bookingd` + `booking-kit-companion`:
+
+- a polished static booking UI served by a zero-dependency Node product API (catalog, slots with
+  product prices, checkout, booking lookup/cancel, front-desk admin view);
+- product rules kept in the product layer: three padel courts with 07:00–23:00 `Europe/Madrid`
+  schedules seeded in `bookingd`, 60/90-minute off-peak/peak pricing and a simulated card payment
+  (`4242 4242 4242 4242`) around the `hold → confirm` flow;
+- companion webhooks and reminders verified with HMAC-SHA256 (rotation lists included) and shown
+  in the admin view, plus a full Compose stack (PostgreSQL 18 + `bookingd:1.3.0` +
+  `companion:0.3.0` + product) and an end-to-end test (`node --test
+  examples/padel-club/test/product.test.mjs`) that runs in CI.
+
+Start it with `docker compose up` from `examples/padel-club/` or run it locally without Docker —
+see [`examples/padel-club/README.md`](examples/padel-club/README.md).
+
 ## Vertical examples
 
 The same kernel powers five very different businesses; `crates/booking-examples` contains a

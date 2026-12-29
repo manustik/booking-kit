@@ -11,6 +11,12 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ### Added
 
+- **Reference product — Pista Pádel Club** (`examples/padel-club/`): a complete vertical product on
+  `bookingd` + `booking-kit-companion` with a static booking UI, zero-dependency Node product API
+  (catalog, priced availability, `hold → simulated card payment → confirm`, reference lookup and
+  idempotent cancellation, admin day view + companion notifications), HMAC-verified webhook and
+  reminder hooks, Docker Compose stack (PostgreSQL 18 + `bookingd:1.3.0` + `companion:0.3.0`),
+  README and a CI-run end-to-end test (`node --test examples/padel-club/test/product.test.mjs`).
 - **Distribution**: every `v*` tag now publishes `bookingd` release binaries for Linux
   (x86_64/aarch64), macOS (aarch64/x86_64) and Windows (x86_64) with `SHA256SUMS` and build
   provenance attestations, and a multi-arch (`linux/amd64`, `linux/arm64`) container image with

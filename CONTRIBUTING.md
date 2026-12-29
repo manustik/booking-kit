@@ -180,6 +180,7 @@ the gitignored copies under `docs-site/src/` used by the docs site build (CI che
 | `docs-site/` | mdBook wrapper (`book.toml`, `src/SUMMARY.md`, landing page and `{{#include}}` chapter files) that publishes `docs/` to GitHub Pages, plus the generated `llms*.txt` / `openapi.json` copies. |
 | `scripts/` | Zero-dependency Node scripts: `build-llms.mjs` (LLM docs bundles), `load-test.mjs` (read-path load test for `bookingd`) and `restore-drill.mjs` (SQLite backup/restore drill). |
 | `observability/` | Local Prometheus/Grafana/Tempo/Loki stack overlay, dashboard JSON, alert rules and OTel/Prometheus/Loki/Alloy configs. |
+| `examples/padel-club/` | Reference vertical product: static booking UI + zero-dependency Node product API on `bookingd` + companion, Compose stack and end-to-end test (run by the `ci` job). |
 | `AGENTS.md`, `llms.txt`, `llms-full.txt` | Instructions for coding agents and generated LLM documentation bundles. |
 
 ## Adding or changing a store

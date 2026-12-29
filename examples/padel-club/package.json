@@ -1,0 +1,11 @@
+{
+  "name": "pista-padel-club-example",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pista Pádel Club — reference booking product built on booking-kit and booking-kit-companion",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/"
+  }
+}

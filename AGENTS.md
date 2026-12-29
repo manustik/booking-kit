@@ -19,6 +19,7 @@ generalist, vertical-neutral booking kernel:
 | `crates/booking-http` | `bookingd` binary + reusable axum router, OpenAPI 3.1, API keys, idempotency, metrics, rate limiting, OTLP tracing. |
 | `crates/booking-examples` | Deterministic vertical examples (hotel, salon, restaurant, court, rental); not published. |
 | `demo/` | Zero-dependency Node salon demo over `bookingd` (`node demo/run.mjs --smoke`). |
+| `examples/padel-club/` | Reference vertical product (Pista Pádel Club): static UI + zero-dependency Node product API on `bookingd` + companion, Compose stack, e2e test. |
 | `fuzz/` | Separate cargo-fuzz workspace (nightly; not in the main workspace). |
 | `scripts/` | `build-llms.mjs` (generates `llms*.txt`), `load-test.mjs` (read-path load smoke test). |
 | `docs/`, `docs-site/` | Markdown guides (edit these) and the mdBook wrapper that publishes them. |
@@ -36,6 +37,7 @@ node demo/run.mjs --smoke
 cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd
 node scripts/restore-drill.mjs --bookingd target/debug/bookingd
+node --test examples/padel-club/test/product.test.mjs   # needs bookingd built (BOOKINGD_BIN optional)
 cargo bench -p booking-core --bench core --locked -- --quick
 cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=60% lines)
 cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
