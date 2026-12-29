@@ -6,7 +6,7 @@ and be embedded with `sqlx::migrate!`.
 
 ## 0. Prerequisites
 
-- PostgreSQL 15+.
+- PostgreSQL 15+ (CI tests 15, 16, 17 and 18).
 - `btree_gist` extension (needed for the exclusion constraint). On managed providers where the
   extension cannot be installed, use the fallback described in §5.
 - Dedicated database **or** dedicated schema (recommended: `booking`) so the kernel never mixes its

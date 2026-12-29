@@ -236,6 +236,7 @@ cargo run -p booking-examples -- all
 node demo/run.mjs --smoke
 cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
+node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
@@ -305,13 +306,17 @@ After editing docs or `openapi.json`, regenerate the bundles with `node scripts/
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public security issues.
 - [CHANGELOG.md](CHANGELOG.md) — release notes (Keep a Changelog).
-- `main` is protected: PR required, required checks `ci`, `msrv`, `conformance (ubuntu-latest)`,
-  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`,
-  `bench`, `docker` and `dependency-review`, linear history, no force pushes or deletions.
-  Dependencies are bumped weekly by Dependabot; OpenSSF Scorecard runs weekly and on pushes to
-  `main`, uploading SARIF to code scanning. Workflow actions are pinned to commit SHAs with
-  `persist-credentials: false` and least-privilege `permissions`. The `ci` job also runs a
-  read-path load smoke test (`scripts/load-test.mjs`) against a freshly started `bookingd`.
+- `main` is protected: PR required, required checks `ci`, `coverage`, `msrv`,
+  `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
+  `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`,
+  linear history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot;
+  OpenSSF Scorecard and a `cargo-deny` security audit run weekly (and on pushes to `main` for
+  Scorecard), uploading SARIF to code scanning; mutation testing (`cargo-mutants`, scheduled
+  weekly / manual) uploads its report as an artifact. Workflow actions are pinned to commit SHAs
+  with `persist-credentials: false` and least-privilege `permissions`. The `ci` job runs tests via
+  `cargo-nextest` (+ doctests), a read-path load smoke test (`scripts/load-test.mjs`) against a
+  freshly started `bookingd`, and a SQLite backup/restore drill (`scripts/restore-drill.mjs`);
+  `coverage` enforces a minimum line coverage with `cargo-llvm-cov` and uploads the lcov report.
 
 ## License
 

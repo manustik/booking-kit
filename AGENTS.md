@@ -28,12 +28,17 @@ generalist, vertical-neutral booking kernel:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo nextest run --workspace --locked        # or: cargo test --workspace --locked
+cargo test --workspace --doc --locked
 cargo test -p booking-http --features store-postgres --locked   # needs TEST_DATABASE_URL
 cargo run -p booking-examples -- all
 node demo/run.mjs --smoke
-cargo build -p booking-http --locked && node scripts/load-test.mjs --bookingd target/debug/bookingd
+cargo build -p booking-http --locked
+node scripts/load-test.mjs --bookingd target/debug/bookingd
+node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core --locked -- --quick
+cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=60% lines)
+cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 node scripts/build-llms.mjs --check
 mdbook build docs-site          # mdBook 0.5.4
@@ -94,9 +99,11 @@ match the utoipa annotations.
 - Work on a feature branch, open a PR against `main`; never push directly to `main`.
 - Sign every commit (`git commit -s`, DCO); linear history (squash merge); do not rewrite shared
   branches.
-- `main` requires these checks green before merge: `ci`, `msrv`, `conformance (ubuntu-latest)`,
-  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`,
-  `bench`, `docker` and `dependency-review`.
+- `main` requires these checks green before merge: `ci`, `coverage`, `msrv`,
+  `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
+  `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`.
+  Scheduled/manual workflows: `Security audit` (weekly cargo-deny) and `Mutation testing`
+  (weekly cargo-mutants report artifact).
 - Workflow actions are pinned to commit SHAs; keep `persist-credentials: false` and least-privilege
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).

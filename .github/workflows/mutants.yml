@@ -1,0 +1,63 @@
+name: Mutation testing
+
+on:
+  schedule:
+    - cron: "45 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      package:
+        description: "Workspace package to mutate"
+        type: string
+        default: booking-core
+      file:
+        description: "Optional single source file to mutate (repository-relative glob)"
+        type: string
+        default: crates/booking-core/src/availability.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutants-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutants:
+    name: cargo-mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: mutants
+
+      - name: Install cargo-mutants
+        uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
+        with:
+          tool: cargo-mutants
+
+      - name: Run mutation tests on the selected package/file
+        env:
+          PACKAGE: ${{ inputs.package || 'booking-core' }}
+          FILE: ${{ inputs.file || 'crates/booking-core/src/availability.rs' }}
+        run: |
+          set -euo pipefail
+          cargo mutants -p "$PACKAGE" -f "$FILE" --timeout 30 --baseline=skip --jobs 4
+          cat mutants.out/outcomes.txt || true
+
+      - name: Upload mutation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-report
+          path: mutants.out
+          if-no-files-found: ignore
+          retention-days: 14

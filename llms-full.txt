@@ -243,6 +243,7 @@ cargo run -p booking-examples -- all
 node demo/run.mjs --smoke
 cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
+node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
@@ -312,13 +313,17 @@ After editing docs or `openapi.json`, regenerate the bundles with `node scripts/
 - [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) — Contributor Covenant 2.1.
 - [SECURITY.md](SECURITY.md) — private vulnerability reporting; never open public security issues.
 - [CHANGELOG.md](CHANGELOG.md) — release notes (Keep a Changelog).
-- `main` is protected: PR required, required checks `ci`, `msrv`, `conformance (ubuntu-latest)`,
-  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`,
-  `bench`, `docker` and `dependency-review`, linear history, no force pushes or deletions.
-  Dependencies are bumped weekly by Dependabot; OpenSSF Scorecard runs weekly and on pushes to
-  `main`, uploading SARIF to code scanning. Workflow actions are pinned to commit SHAs with
-  `persist-credentials: false` and least-privilege `permissions`. The `ci` job also runs a
-  read-path load smoke test (`scripts/load-test.mjs`) against a freshly started `bookingd`.
+- `main` is protected: PR required, required checks `ci`, `coverage`, `msrv`,
+  `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
+  `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`,
+  linear history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot;
+  OpenSSF Scorecard and a `cargo-deny` security audit run weekly (and on pushes to `main` for
+  Scorecard), uploading SARIF to code scanning; mutation testing (`cargo-mutants`, scheduled
+  weekly / manual) uploads its report as an artifact. Workflow actions are pinned to commit SHAs
+  with `persist-credentials: false` and least-privilege `permissions`. The `ci` job runs tests via
+  `cargo-nextest` (+ doctests), a read-path load smoke test (`scripts/load-test.mjs`) against a
+  freshly started `bookingd`, and a SQLite backup/restore drill (`scripts/restore-drill.mjs`);
+  `coverage` enforces a minimum line coverage with `cargo-llvm-cov` and uploads the lcov report.
 
 ## License
 
@@ -358,12 +363,17 @@ generalist, vertical-neutral booking kernel:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo nextest run --workspace --locked        # or: cargo test --workspace --locked
+cargo test --workspace --doc --locked
 cargo test -p booking-http --features store-postgres --locked   # needs TEST_DATABASE_URL
 cargo run -p booking-examples -- all
 node demo/run.mjs --smoke
-cargo build -p booking-http --locked && node scripts/load-test.mjs --bookingd target/debug/bookingd
+cargo build -p booking-http --locked
+node scripts/load-test.mjs --bookingd target/debug/bookingd
+node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core --locked -- --quick
+cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=60% lines)
+cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 node scripts/build-llms.mjs --check
 mdbook build docs-site          # mdBook 0.5.4
@@ -424,9 +434,11 @@ match the utoipa annotations.
 - Work on a feature branch, open a PR against `main`; never push directly to `main`.
 - Sign every commit (`git commit -s`, DCO); linear history (squash merge); do not rewrite shared
   branches.
-- `main` requires these checks green before merge: `ci`, `msrv`, `conformance (ubuntu-latest)`,
-  `conformance (windows-latest)`, `postgres`, `postgres 15`, `postgres 16`, `cargo-deny`, `fuzz`,
-  `bench`, `docker` and `dependency-review`.
+- `main` requires these checks green before merge: `ci`, `coverage`, `msrv`,
+  `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
+  `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`.
+  Scheduled/manual workflows: `Security audit` (weekly cargo-deny) and `Mutation testing`
+  (weekly cargo-mutants report artifact).
 - Workflow actions are pinned to commit SHAs; keep `persist-credentials: false` and least-privilege
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
@@ -1393,7 +1405,7 @@ and be embedded with `sqlx::migrate!`.
 
 ## 0. Prerequisites
 
-- PostgreSQL 15+.
+- PostgreSQL 15+ (CI tests 15, 16, 17 and 18).
 - `btree_gist` extension (needed for the exclusion constraint). On managed providers where the
   extension cannot be installed, use the fallback described in §5.
 - Dedicated database **or** dedicated schema (recommended: `booking`) so the kernel never mixes its
@@ -2127,7 +2139,7 @@ Practical notes for running `bookingd` and the stores in production.
 | Backend | URL / feature | Requirements | Notes |
 |---|---|---|---|
 | SQLite | file path (optional `sqlite://` prefix), feature `store-sqlite` (default) | SQLite 3.37+ | WAL mode, `foreign_keys=ON`, `busy_timeout=5s`, **one writer at a time** (`BEGIN IMMEDIATE`). Best for a single node / small deployment. |
-| PostgreSQL | `postgres://…` / `postgresql://…`, feature `store-postgres` | PostgreSQL 15+, `btree_gist` extension | Row locks (`FOR UPDATE` on resources, sorted by id) + `EXCLUDE USING gist` over materialized unit rows; `tls-rustls-ring` enabled for managed providers. |
+| PostgreSQL | `postgres://…` / `postgresql://…`, feature `store-postgres` | PostgreSQL 15+ (CI: 15, 16, 17, 18), `btree_gist` extension | Row locks (`FOR UPDATE` on resources, sorted by id) + `EXCLUDE USING gist` over materialized unit rows; `tls-rustls-ring` enabled for managed providers. |
 
 `bookingd` runs the embedded migrations on startup and creates its own `api_keys` /
 `idempotency_keys` tables with `CREATE TABLE IF NOT EXISTS`. The PostgreSQL migration executes
@@ -2318,6 +2330,15 @@ sqlite3 /data/booking.sqlite ".backup '/backups/booking-$(date +%F).sqlite'"
 Restore by stopping `bookingd`, replacing the database file with the backup and removing stale
 `-wal` / `-shm` sidecars, then starting the service and checking `/readyz`.
 
+**Restore drill (CI-tested):** `node scripts/restore-drill.mjs --bookingd target/debug/bookingd`
+starts a temporary `bookingd`, creates an API key/resource/schedule/booking, stops the server,
+copies `booking.sqlite` plus any `-wal`/`-shm` sidecars to a backup directory, deletes the live
+files, verifies a fresh database no longer knows the key/booking, restores the copied files and
+verifies the booking and metadata are readable again with the original API key. The `ci` job runs
+this drill on every PR. For a stopped-server file backup, copying the database file together with
+any `-wal`/`-shm` sidecars (or using `sqlite3 .backup` / `VACUUM INTO` while running) is the
+supported procedure; never copy only the main file while a WAL contains committed data.
+
 ### PostgreSQL
 
 ```sh
@@ -2331,6 +2352,12 @@ Migrations are embedded in the binaries; restoring an older dump and starting a 
 applies pending core migrations automatically. Restore also the `btree_gist` extension
 (`pg_restore` includes `CREATE EXTENSION` when the dump contains it; if not, run it once as a
 superuser).
+
+Restore drill: restore the dump into a fresh database, start `bookingd` against it on a spare
+port (`bookingd --database "$RESTORED_URL" serve --bind 127.0.0.1:8081`), check `/readyz`, then
+read a known booking (`GET /v1/bookings/<id>`) and a license/API key created before the backup.
+Run this on a schedule against a copy of production backups (and record how long it takes) so a
+backup is only considered valid after a successful restore.
 
 ## Input limits and DoS bounds
 

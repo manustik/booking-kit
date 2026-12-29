@@ -126,25 +126,37 @@ and corpora to `fuzz/corpus/<target>/` (both ignored by Git). See `fuzz/README.m
 4. Keep the diff focused; update tests, docs and `CHANGELOG.md` in the same PR.
 5. Open a Pull Request using the template and fill the checklist.
 
-`main` is protected: direct pushes are rejected. PRs need every required check green (`ci`, `msrv`,
-`conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
-`postgres 16`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`), a linear history
-(squash or rebase, no merge commits) and resolved review threads.
+`main` is protected: direct pushes are rejected. PRs need every required check green (`ci`,
+`coverage`, `msrv`, `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`,
+`postgres 15`, `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and
+`dependency-review`), a linear history (squash or rebase, no merge commits) and resolved review
+threads.
 
 CI jobs in `.github/workflows/ci.yml`:
 
 | Job | What it runs |
 |---|---|
-| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo test --workspace --locked`, demo smoke, `scripts/load-test.mjs` against `bookingd`, `scripts/build-llms.mjs --check`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
+| `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo nextest run --workspace --locked` + doctests, demo smoke, `scripts/load-test.mjs` and `scripts/restore-drill.mjs` against `bookingd`, `scripts/build-llms.mjs --check`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
+| `coverage` | `cargo llvm-cov` workspace coverage (lcov report artifact + `--fail-under-lines 60`, summary in the job summary). |
 | `msrv` | `cargo test --workspace --locked` on Rust 1.94.0. |
 | `conformance` | `cargo test --workspace --locked` on Ubuntu and Windows. |
 | `conformance (macos-latest)` | macOS test run, opt-in via **Run workflow** (`workflow_dispatch`) with `macos=true` (or locally on a Mac) because GitHub-hosted macOS runners can queue for a long time. |
 | `postgres` | PostgreSQL 17: `booking-store-postgres` conformance + `booking-http --features store-postgres`. |
-| `postgres 15`, `postgres 16` | The same PostgreSQL suites against older supported majors. |
+| `postgres 15`, `postgres 16`, `postgres 18` | The same PostgreSQL suites against older and newer supported majors. |
 | `cargo-deny` | Licenses, advisories, bans and registry sources (`deny.toml`). |
 | `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 2,000 inputs (`fuzz/`, see below). |
 | `bench` | Compiles and smoke-runs the Criterion benchmarks (`cargo bench -p booking-core --bench core -- --quick`). |
-| `docker` | Builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
+| `docker` | Validates the observability stack Compose overlay + Prometheus config/rules (`promtool`), builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
+
+Scheduled and manual workflows:
+
+- `audit.yml` (`Security audit`, weekly): runs `cargo-deny check` so new advisories are caught even
+  without dependency changes.
+- `mutants.yml` (`Mutation testing`, weekly + manual dispatch with `package`/`file` inputs): runs
+  `cargo-mutants` on `booking-core` (default `availability.rs`) and uploads the `mutants.out`
+  report artifact.
+- `release.yml` (tag push + manual dry run): builds the release binaries; `docs.yml` and the
+  observability checks are described above/below.
 
 The separate `.github/workflows/docs.yml` workflow builds the mdBook site from `docs-site/` on PRs
 that touch docs and deploys it to GitHub Pages on pushes to `main`. Entries in `docs/*.md` are
@@ -166,7 +178,8 @@ the gitignored copies under `docs-site/src/` used by the docs site build (CI che
 | `fuzz/` | cargo-fuzz workspace (excluded from the main workspace; nightly only). |
 | `docs/` | Design, API, operations, migration and LLM/agent docs (`09-llm-guide.md`). Proposals that change architecture start here or in an issue. |
 | `docs-site/` | mdBook wrapper (`book.toml`, `src/SUMMARY.md`, landing page and `{{#include}}` chapter files) that publishes `docs/` to GitHub Pages, plus the generated `llms*.txt` / `openapi.json` copies. |
-| `scripts/` | Zero-dependency Node scripts: `build-llms.mjs` (LLM docs bundles) and `load-test.mjs` (read-path load test for `bookingd`). |
+| `scripts/` | Zero-dependency Node scripts: `build-llms.mjs` (LLM docs bundles), `load-test.mjs` (read-path load test for `bookingd`) and `restore-drill.mjs` (SQLite backup/restore drill). |
+| `observability/` | Local Prometheus/Grafana/Tempo/Loki stack overlay, dashboard JSON, alert rules and OTel/Prometheus/Loki/Alloy configs. |
 | `AGENTS.md`, `llms.txt`, `llms-full.txt` | Instructions for coding agents and generated LLM documentation bundles. |
 
 ## Adding or changing a store
