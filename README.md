@@ -163,6 +163,10 @@ cosign verify ghcr.io/manustik/bookingd:1.3.0 \
 gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
 ```
 
+For a local Grafana + Prometheus + Tempo + Loki stack wired to `bookingd`'s metrics, OTLP traces
+and JSON logs, see [`observability/README.md`](observability/README.md) (Compose overlay with a
+provisioned dashboard and alert rules).
+
 The full contract lives in [`openapi.json`](openapi.json), generated from the handlers with utoipa;
 a test fails if the committed file drifts. Cargo features: `store-sqlite` (default),
 `store-postgres` (accepts `postgres://` URLs; the Docker image already enables it) and `otel`

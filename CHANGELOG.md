@@ -16,6 +16,10 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
   provenance attestations, and a multi-arch (`linux/amd64`, `linux/arm64`) container image with
   SBOM, provenance attestations and a keyless cosign signature. Verification commands and the
   release checklist are documented in `docs/06-operations.md`.
+- **Local observability stack**: `observability/` adds a Compose overlay with Prometheus (scrape +
+  alert rules), Grafana (provisioned `bookingd overview` dashboard), Tempo + OpenTelemetry
+  Collector (OTLP traces) and Loki + Grafana Alloy (JSON Docker logs), with documentation and CI
+  validation of the Compose overlay and Prometheus config/rules.
 - **LLM/agent documentation**: `docs/09-llm-guide.md` (system prompt, verified HTTP recipes,
   function-calling tool schemas, error-handling policy, safety guardrails and Rust embedding
   notes), `AGENTS.md` for coding agents working in the repository, and generated `llms.txt` /
