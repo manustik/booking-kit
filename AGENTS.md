@@ -113,10 +113,12 @@ match the utoipa annotations.
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
 - Releases: `.github/workflows/release-plz.yml` (`release-plz.toml`) opens/updates the release PR
   on every push to `main`: workspace version (`Cargo.toml`), `Cargo.lock` and root `CHANGELOG.md`
-  from Conventional Commits (PR titles). Review the release PR, update `openapi.json`, README /
-  docs-site version mentions and `docs/08-migration.md` if needed, merge it; tag `vX.Y.Z`. If the
-  release PR was opened with `GITHUB_TOKEN`, close and reopen it once to run PR checks (or set the
-  optional `RELEASE_PLZ_TOKEN` PAT secret). The tag triggers `release.yml`
+  from Conventional Commits (PR titles). Review the release PR, regenerate `openapi.json`
+  (`UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`)
+  and push it to the release branch on every release (its `info.version` embeds the workspace
+  version), update README / docs-site version mentions and `docs/08-migration.md` if needed, merge
+  it; tag `vX.Y.Z`. If the release PR was opened with `GITHUB_TOKEN`, close and reopen it once to
+  run PR checks (or set the optional `RELEASE_PLZ_TOKEN` PAT secret). The tag triggers `release.yml`
   (Linux/Windows binaries + `SHA256SUMS` + provenance attestations + GitHub release),
   `macos-binaries.yml` (darwin archives, attached to the same release when the runner is
   available) and `container.yml` (multi-arch SBOM/provenance image signed with cosign); then run

@@ -236,10 +236,12 @@ or a separate companion project.
    automatically: close and reopen it once (or configure the optional `RELEASE_PLZ_TOKEN`
    fine-grained PAT secret with Contents and Pull requests read/write so CI runs by itself).
 2. Review the release PR: record breaking changes in `docs/08-migration.md`, update README /
-   docs-site version mentions and refresh `openapi.json` if the API changed
-   (`UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`).
-   Keep manual prose in `CHANGELOG.md` out of `[Unreleased]`; edit the generated release section
-   in the PR only if it needs clarification.
+   docs-site version mentions and **always regenerate `openapi.json`** on the release branch, because
+   its `info.version` embeds the workspace version:
+   `UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`,
+   then commit and push to the release-plz branch (pushing as a maintainer also triggers the PR
+   checks). Keep manual prose in `CHANGELOG.md` out of `[Unreleased]`; edit the generated release
+   section in the PR only if it needs clarification.
 3. Merge the release PR once its checks are green and `main` is green.
 4. Tag `vX.Y.Z` on the merge commit (`git tag -a vX.Y.Z <sha> -m "vX.Y.Z: …"` +
    `git push origin vX.Y.Z`) and wait for the `main` CI run on that commit to be green.

@@ -52,8 +52,10 @@ Every `v*` tag publishes verifiable artifacts from GitHub Actions:
 
 Release checklist: the `Release PR` workflow (`release-plz.yml`, configured by `release-plz.toml`)
 opens or updates a PR with the next workspace version, `Cargo.lock` and the root `CHANGELOG.md`
-generated from Conventional Commits; review it (and add any manual notes such as the migration
-guide or OpenAPI regeneration), merge it after `main` CI is green, create and push the annotated tag
+generated from Conventional Commits; review it, add any manual notes (migration guide, README/docs
+version mentions) and regenerate `openapi.json` on the release branch
+(`UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`,
+since `info.version` embeds the workspace version), merge it after CI is green, create and push the annotated tag
 `vX.Y.Z` (this triggers the binary release and container image workflows), then run the
 `Publish to crates.io` workflow on `main` with `tag=vX.Y.Z`. If the release PR was opened with the
 default `GITHUB_TOKEN`, its pull-request checks do not start by themselves: close and reopen the PR
