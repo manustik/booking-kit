@@ -50,9 +50,14 @@ Every `v*` tag publishes verifiable artifacts from GitHub Actions:
 - **Crates** (`publish.yml`): published to crates.io via Trusted Publishing (OIDC), in dependency
   order, after checking the tag matches the workspace version.
 
-Release checklist: merge the release PR, wait for `main` CI, create and push the annotated tag
+Release checklist: the `Release PR` workflow (`release-plz.yml`, configured by `release-plz.toml`)
+opens or updates a PR with the next workspace version, `Cargo.lock` and the root `CHANGELOG.md`
+generated from Conventional Commits; review it (and add any manual notes such as the migration
+guide or OpenAPI regeneration), merge it after `main` CI is green, create and push the annotated tag
 `vX.Y.Z` (this triggers the binary release and container image workflows), then run the
-`Publish to crates.io` workflow on `main` with `tag=vX.Y.Z`.
+`Publish to crates.io` workflow on `main` with `tag=vX.Y.Z`. If the release PR was opened with the
+default `GITHUB_TOKEN`, its pull-request checks do not start by themselves: close and reopen the PR
+once (or configure the optional `RELEASE_PLZ_TOKEN` secret).
 
 ## Rescheduling and resource lifecycle
 

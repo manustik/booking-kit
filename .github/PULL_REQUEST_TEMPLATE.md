@@ -21,6 +21,6 @@
 - [ ] `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
       `cargo test --workspace` and docs with `RUSTDOCFLAGS="-D warnings"` pass locally.
 - [ ] Docs updated (`docs/*.md`, rustdoc) when behaviour or public API changed.
-- [ ] `CHANGELOG.md` updated under `Unreleased`.
+- [ ] PR title follows Conventional Commits (release-plz generates `CHANGELOG.md` from it).
 - [ ] No secrets, credentials, personal data or `unsafe` were introduced.
 - [ ] If the public API changed: semver impact and migration notes are described above.
