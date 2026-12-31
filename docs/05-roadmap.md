@@ -213,12 +213,15 @@ Delivered:
   `cargo test --workspace --locked` locally on macOS as well.
 - **Fuzzing and benchmarks:** `fuzz/` cargo-fuzz workspace with `schedule_parse_validate`,
   `policy_parse_validate` and `allocation_request_parse`; Criterion benchmarks for `peak_usage`,
-  `merge_ranges` and `resolve_schedule_windows` (`cargo bench -p booking-core --bench core`).
+  `merge_ranges` and `resolve_schedule_windows` (`cargo bench -p booking-core --bench core`), plus
+  in-process `booking-http` router benchmarks for `GET /v1/resources` and
+  `POST /v1/availability/slots` against temporary SQLite
+  (`cargo bench -p booking-http --bench http`).
 - **Docs:** migration guide `docs/08-migration.md`, stable API docs, operations security and
   limits tables, vertical guide, updated README/roadmap/CHANGELOG.
 
-Delivered after 1.0 (see below): reference demo app, mdBook docs site and the Go companion. Still
-deferred: WebSocket/SSE dashboard, plugin crate layout, release-plz/cargo-release automation.
+Delivered after 1.0 (see below): reference demo app, mdBook docs site, the Go companion and
+release-plz release PR automation. Still deferred: WebSocket/SSE dashboard and plugin crate layout.
 
 ### After v1.0 - Adoption and ecosystem
 
@@ -247,8 +250,18 @@ iCal).
 
 - Semver for every crate. Pre-1.0: minor bumps may break, always listed under `### Breaking` in
   `CHANGELOG.md`. Post-1.0: no breaking changes without a major.
-- `CHANGELOG.md` kept by hand (Keep a Changelog format) until release tooling is set up; then
-  `release-plz` (or `cargo-release`) opens release PRs.
+- **Release PR automation:** `.github/workflows/release-plz.yml` runs `release-plz release-pr` on
+  every push to `main`, configured by `release-plz.toml`. From Conventional Commits since the last
+  tag it keeps one release PR open with the next workspace version (`Cargo.toml` +
+  `Cargo.lock`) and the root `CHANGELOG.md` (aggregated from the five published crates, compare
+  links use the single `vX.Y.Z` tag). Do not edit `CHANGELOG.md` by hand for unreleased changes:
+  PR titles (squash-merge subjects) must be Conventional Commits such as `feat(http): ...`,
+  `fix(core): ...` or `feat(core)!: ...`.
+- The release PR carries CI checks when the optional `RELEASE_PLZ_TOKEN` secret (fine-grained PAT
+  with Contents and Pull requests read/write) is configured; with the default `GITHUB_TOKEN` the
+  PR is still created, but its checks only run after closing and reopening it once. Tagging and
+  publishing remain manual (`vX.Y.Z` tag + `publish.yml`) because `publish.yml` is the crates.io
+  Trusted Publisher workflow and tags pushed by `GITHUB_TOKEN` do not trigger other workflows.
 - Publish order on release: `booking-core` → stores → `booking-http`; CI uses `cargo publish
   --dry-run` for all crates before tagging.
 - Tags: `vX.Y.Z`. Crates.io tokens and registry credentials are secrets → register them in the

@@ -1,0 +1,41 @@
+# release-plz configuration (https://release-plz.dev/docs/config).
+#
+# Scope: the `Release PR` workflow only runs `release-plz release-pr`, which keeps a single open
+# pull request with the next workspace version, `Cargo.lock`, and the root `CHANGELOG.md` updated
+# from Conventional Commits. Tagging, crates.io publishing (Trusted Publishing) and binary/container
+# releases stay in the manual release checklist (docs/06-operations.md) so they keep running through
+# `publish.yml`, `release.yml`, `macos-binaries.yml` and `container.yml`.
+[workspace]
+# No per-crate changelogs: only booking-core (below) owns the root changelog.
+changelog_update = false
+# Never touch unrelated dependencies in Cargo.lock; only workspace versions are updated.
+dependencies_update = false
+# Never tag, create GitHub releases or publish from release-plz.
+git_release_enable = false
+git_tag_enable = false
+publish = false
+semver_check = false
+repo_url = "https://github.com/manustik/booking-kit"
+
+[[package]]
+name = "booking-core"
+# The root CHANGELOG.md aggregates commits that touch any published kernel crate.
+changelog_update = true
+changelog_path = "./CHANGELOG.md"
+# Single workspace tag (`vX.Y.Z`), matching the release workflows and compare links.
+git_tag_name = "v{{ version }}"
+changelog_include = [
+  "booking-store-memory",
+  "booking-store-sqlite",
+  "booking-store-postgres",
+  "booking-http",
+]
+
+# Internal, unpublished workspace members: not part of the release PR.
+[[package]]
+name = "booking-conformance"
+release = false
+
+[[package]]
+name = "booking-examples"
+release = false

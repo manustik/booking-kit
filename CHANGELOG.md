@@ -9,15 +9,6 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
-### Added
-
-- **HTTP benchmarks** (`crates/booking-http/benches/http.rs`): Criterion benchmarks for the
-  in-process `booking-http` router (`GET /v1/resources` and `POST /v1/availability/slots`) driven
-  with `tower::ServiceExt::oneshot` against a temporary SQLite database and a fixed `Europe/Andorra`
-  clock. The bench target is gated on the `store-sqlite` feature; run it with
-  `cargo bench -p booking-http --bench http --locked -- --quick`. Smoke numbers only, not CI
-  thresholds; the `bench` CI job now compiles and runs both benchmark suites.
-
 ## [1.3.0] - 2026-12-29
 
 Distribution, observability stack, quality gates and a complete reference product (additive minor

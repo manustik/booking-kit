@@ -1,0 +1,47 @@
+name: Release PR
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-plz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-pr:
+    name: Release PR (release-plz)
+    if: ${{ github.repository_owner == 'manustik' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install canonical Rust toolchain (1.100.1)
+        uses: dtolnay/rust-toolchain@be52e43a62bf64eb2a436df752ae83cd2f34e88b # 1.100.1
+
+      # Creates or updates the release PR (workspace version + Cargo.lock + CHANGELOG.md) from
+      # Conventional Commits since the last tag. It never pushes tags or publishes crates.
+      #
+      # `RELEASE_PLZ_TOKEN` is an optional fine-grained PAT (Contents + Pull requests: read/write)
+      # so the PR is opened by a user and pull_request CI checks run automatically. Without it the
+      # workflow falls back to GITHUB_TOKEN (requires "Allow GitHub Actions to create and approve
+      # pull requests" in the repository settings); checks on that PR only run after closing and
+      # reopening it once.
+      - name: Create or update release PR
+        uses: release-plz/action@657f8e1af14ddd2a742c9aa156dcf4074329f273 # v0.5.150
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
