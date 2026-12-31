@@ -2328,3 +2328,71 @@ fn openapi_document_matches_committed_contract() {
         assert!(paths.contains_key(expected), "missing path {expected}");
     }
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn concurrent_idempotent_hold_requests_are_serialized() {
+    let app = test_app().await;
+    let token = app.token_a.clone();
+    let resource_id = create_salon(&app, &token).await;
+    let body = json!({
+        "allocations": [allocation(&resource_id, "2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z")],
+        "ttl_ms": 900_000,
+        "metadata": {"customer": "race"}
+    });
+    let key = [("Idempotency-Key", "concurrent-hold-1")];
+    let (left, right) = tokio::join!(
+        send(
+            &app,
+            json_request(Method::POST, "/v1/holds", Some(&token), &key, body.clone()),
+        ),
+        send(
+            &app,
+            json_request(Method::POST, "/v1/holds", Some(&token), &key, body.clone()),
+        ),
+    );
+
+    let responses = [&left, &right];
+    let mut accepted: Vec<&TestResponse> = Vec::new();
+    for response in responses {
+        if response.status == StatusCode::CREATED {
+            accepted.push(response);
+        } else {
+            assert_eq!(response.status, StatusCode::CONFLICT, "{:?}", response.body);
+            assert_eq!(response.code(), "idempotency_in_progress");
+        }
+    }
+    assert!(
+        !accepted.is_empty(),
+        "at least one request must create the hold"
+    );
+    if accepted.len() == 2 {
+        assert!(
+            accepted[0].replayed() ^ accepted[1].replayed(),
+            "if both succeed, one must be a replay"
+        );
+        assert_eq!(accepted[0].body, accepted[1].body);
+    } else {
+        assert!(!accepted[0].replayed());
+    }
+    let hold_id = accepted[0].body["id"].as_str().expect("hold id").to_owned();
+
+    // Once the first request is complete, the same key replays the stored response.
+    let replay = send(
+        &app,
+        json_request(Method::POST, "/v1/holds", Some(&token), &key, body.clone()),
+    )
+    .await;
+    assert_eq!(replay.status, StatusCode::CREATED, "{:?}", replay.body);
+    assert!(replay.replayed());
+    assert_eq!(replay.body["id"], hold_id);
+
+    // Exactly one hold (one unit of capacity) exists for the slot.
+    let other_key = [("Idempotency-Key", "concurrent-hold-2")];
+    let blocked = send(
+        &app,
+        json_request(Method::POST, "/v1/holds", Some(&token), &other_key, body),
+    )
+    .await;
+    assert_eq!(blocked.status, StatusCode::CONFLICT, "{:?}", blocked.body);
+    assert_eq!(blocked.code(), "insufficient_capacity");
+}

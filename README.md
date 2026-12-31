@@ -353,7 +353,8 @@ After editing docs or `openapi.json`, regenerate the bundles with `node scripts/
   linear history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot;
   OpenSSF Scorecard and a `cargo-deny` security audit run weekly (and on pushes to `main` for
   Scorecard), uploading SARIF to code scanning; mutation testing (`cargo-mutants`, scheduled
-  weekly / manual) uploads its report as an artifact. Workflow actions are pinned to commit SHAs
+  weekly / manual) runs in a matrix over core availability, schedule and service logic plus HTTP
+  error mapping, uploading a report artifact per module. Workflow actions are pinned to commit SHAs
   with `persist-credentials: false` and least-privilege `permissions`. The `ci` job runs tests via
   `cargo-nextest` (+ doctests), a read-path load smoke test (`scripts/load-test.mjs`) against a
   freshly started `bookingd`, and a SQLite backup/restore drill (`scripts/restore-drill.mjs`);

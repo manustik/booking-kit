@@ -360,7 +360,8 @@ After editing docs or `openapi.json`, regenerate the bundles with `node scripts/
   linear history, no force pushes or deletions. Dependencies are bumped weekly by Dependabot;
   OpenSSF Scorecard and a `cargo-deny` security audit run weekly (and on pushes to `main` for
   Scorecard), uploading SARIF to code scanning; mutation testing (`cargo-mutants`, scheduled
-  weekly / manual) uploads its report as an artifact. Workflow actions are pinned to commit SHAs
+  weekly / manual) runs in a matrix over core availability, schedule and service logic plus HTTP
+  error mapping, uploading a report artifact per module. Workflow actions are pinned to commit SHAs
   with `persist-credentials: false` and least-privilege `permissions`. The `ci` job runs tests via
   `cargo-nextest` (+ doctests), a read-path load smoke test (`scripts/load-test.mjs`) against a
   freshly started `bookingd`, and a SQLite backup/restore drill (`scripts/restore-drill.mjs`);
@@ -419,6 +420,9 @@ cargo bench -p booking-core --bench core --locked -- --quick
 cargo bench -p booking-http --bench http --locked -- --quick    # in-process router + SQLite (needs store-sqlite)
 cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=80% lines)
 cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-core -f crates/booking-core/src/schedule.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-core -f crates/booking-core/src/service.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-http -f crates/booking-http/src/error.rs --timeout 30 --baseline=skip
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 node scripts/build-llms.mjs --check
 mdbook build docs-site          # mdBook 0.5.4
@@ -484,7 +488,8 @@ match the utoipa annotations.
   `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
   `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`.
   Scheduled/manual workflows: `Security audit` (weekly cargo-deny) and `Mutation testing`
-  (weekly cargo-mutants report artifact).
+  (weekly cargo-mutants matrix over core availability/schedule/service and HTTP error mapping,
+  one report artifact per module).
 - Workflow actions are pinned to commit SHAs; keep `persist-credentials: false` and least-privilege
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).
@@ -3857,8 +3862,9 @@ patterns (materialized unit rows, `EXCLUDE USING gist`, schema-scoped migrations
 `booking-conformance::run_all(factory)` runs the same behavioural suite against memory, SQLite and
 PostgreSQL stores in CI. It covers resources and schedules, DST resolution, holds and expiry,
 booking lifecycle, capacity pools and multi-resource atomicity, availability queries, events and
-listing, rescheduling, `QuoteProvider`/`IdGenerator`, input limits and the parallel
-no-overbooking race.
+listing, rescheduling, `QuoteProvider`/`IdGenerator`, input limits, the parallel
+no-overbooking race and concurrent transition races (double confirm, confirm vs release,
+reschedule vs cancel and expired hold vs re-booking).
 
 `booking-conformance` is **not published to crates.io** (it is a dev-only crate). Use it as a git
 dependency in your store crate:

@@ -4,15 +4,6 @@ on:
   schedule:
     - cron: "45 3 * * 1"
   workflow_dispatch:
-    inputs:
-      package:
-        description: "Workspace package to mutate"
-        type: string
-        default: booking-core
-      file:
-        description: "Optional single source file to mutate (repository-relative glob)"
-        type: string
-        default: crates/booking-core/src/availability.rs
 
 permissions:
   contents: read
@@ -23,9 +14,25 @@ concurrency:
 
 jobs:
   mutants:
-    name: cargo-mutants
+    name: mutants (${{ matrix.name }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: core-availability
+            package: booking-core
+            file: crates/booking-core/src/availability.rs
+          - name: core-schedule
+            package: booking-core
+            file: crates/booking-core/src/schedule.rs
+          - name: core-service
+            package: booking-core
+            file: crates/booking-core/src/service.rs
+          - name: http-error
+            package: booking-http
+            file: crates/booking-http/src/error.rs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -37,27 +44,27 @@ jobs:
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: mutants
+          key: mutants-${{ matrix.name }}
 
       - name: Install cargo-mutants
         uses: taiki-e/install-action@72c3ce8c13229c05980c8b8d810f42bc12148908 # v2.91.12
         with:
           tool: cargo-mutants
 
-      - name: Run mutation tests on the selected package/file
+      - name: Run mutation tests (${{ matrix.package }} / ${{ matrix.file }})
         env:
-          PACKAGE: ${{ inputs.package || 'booking-core' }}
-          FILE: ${{ inputs.file || 'crates/booking-core/src/availability.rs' }}
+          PACKAGE: ${{ matrix.package }}
+          FILE: ${{ matrix.file }}
         run: |
           set -euo pipefail
-          cargo mutants -p "$PACKAGE" -f "$FILE" --timeout 30 --baseline=skip --jobs 4
+          cargo mutants -p "$PACKAGE" -f "$FILE" --timeout 30 --baseline=skip --jobs 2
           cat mutants.out/outcomes.txt || true
 
       - name: Upload mutation report
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: mutants-report
+          name: mutants-report-${{ matrix.name }}
           path: mutants.out
           if-no-files-found: ignore
           retention-days: 14
