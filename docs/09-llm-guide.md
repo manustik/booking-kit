@@ -495,7 +495,9 @@ let service = BookingService::new(store, Arc::new(SystemClock), ServiceConfig::d
 - `ServiceConfig::default()` carries the same input limits as `bookingd`; tune it explicitly if
   needed.
 - Every store must pass `booking-conformance`; the examples in `crates/booking-examples` and the
-  reference flows in `crates/booking-conformance/src/lib.rs` are executable documentation.
+  reference flows in `crates/booking-conformance/src/lib.rs` are executable documentation. See
+  [`10-embedding.md`](10-embedding.md) and `cargo run -p booking-examples --example embed --locked`
+  for a complete embedded flow and the custom-store checklist.
 - Public enums are `#[non_exhaustive]`: downstream code must include wildcard match arms.
 - API docs: <https://docs.rs/booking-core>, <https://docs.rs/booking-http>,
   <https://docs.rs/booking-store-sqlite>, <https://docs.rs/booking-store-postgres>.

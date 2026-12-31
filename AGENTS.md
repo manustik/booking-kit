@@ -33,6 +33,7 @@ cargo nextest run --workspace --locked        # or: cargo test --workspace --loc
 cargo test --workspace --doc --locked
 cargo test -p booking-http --features store-postgres --locked   # needs TEST_DATABASE_URL
 cargo run -p booking-examples -- all
+cargo run -p booking-examples --example embed --locked
 node demo/run.mjs --smoke
 cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd
