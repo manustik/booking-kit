@@ -181,6 +181,7 @@ where
     quote_provider_and_id_generator(&factory).await;
     input_limits(&factory).await;
     concurrency_no_overbooking(&factory).await;
+    concurrency_transitions(&factory).await;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2569,4 +2570,379 @@ where
     }
     assert_eq!(ok, 2, "exactly two holds may win the two pool units");
     assert_eq!(insufficient, 8);
+}
+
+/// Races between state transitions on the same hold/booking plus expiry vs re-booking.
+///
+/// Stores must serialize or lock these transitions so that exactly one conflicting outcome wins
+/// and no allocation rows leak.
+async fn concurrency_transitions<S, F>(factory: &F)
+where
+    S: Store + Clone + 'static,
+    F: Fn() -> S,
+{
+    let h = harness(factory).await;
+    let tenant = tenant_a();
+
+    // 1. Two concurrent confirmations of the same hold: exactly one booking is created.
+    let resource = setup_workshop(
+        &h,
+        tenant,
+        "staff",
+        "Confirm race",
+        ResourcePolicy::default(),
+    )
+    .await;
+    let hold = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("hold for confirm race");
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let hold_id = hold.id;
+        handles.push(tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .confirm_hold(ConfirmHold {
+                    tenant_id: tenant,
+                    hold_id,
+                    metadata: json!({}),
+                })
+                .await
+        }));
+    }
+    let mut confirmed = 0usize;
+    let mut not_active = 0usize;
+    for handle in handles {
+        match handle.await.expect("confirm task panicked") {
+            Ok(_) => confirmed += 1,
+            Err(Error::HoldNotActive) => not_active += 1,
+            Err(other) => panic!("unexpected confirm race error: {other:?}"),
+        }
+    }
+    assert_eq!(confirmed, 1, "exactly one confirm may win");
+    assert_eq!(not_active, 1, "the losing confirm must see HoldNotActive");
+    assert!(
+        matches!(
+            h.service
+                .create_hold(CreateHold {
+                    tenant_id: tenant,
+                    allocations: vec![alloc(
+                        &resource,
+                        "2026-07-14T07:00:00Z",
+                        "2026-07-14T08:00:00Z"
+                    )],
+                    ttl: None,
+                    allow_outside_schedule: false,
+                    metadata: json!({}),
+                })
+                .await,
+            Err(Error::InsufficientCapacity(_))
+        ),
+        "the confirmed booking keeps the capacity occupied"
+    );
+
+    // 2. Concurrent confirm vs release on the same hold: exactly one wins.
+    let resource = setup_workshop(
+        &h,
+        tenant,
+        "staff",
+        "Release race",
+        ResourcePolicy::default(),
+    )
+    .await;
+    let hold = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("hold for release race");
+    let confirm = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let hold_id = hold.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .confirm_hold(ConfirmHold {
+                    tenant_id: tenant,
+                    hold_id,
+                    metadata: json!({}),
+                })
+                .await
+        })
+    };
+    let release = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let hold_id = hold.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .release_hold(tenant, hold_id)
+                .await
+        })
+    };
+    let confirm_result = confirm.await.expect("confirm task panicked");
+    let release_result = release.await.expect("release task panicked");
+    match (confirm_result, release_result) {
+        (Ok(_), Err(Error::HoldNotActive)) => {
+            assert!(
+                matches!(
+                    h.service
+                        .create_hold(CreateHold {
+                            tenant_id: tenant,
+                            allocations: vec![alloc(
+                                &resource,
+                                "2026-07-14T07:00:00Z",
+                                "2026-07-14T08:00:00Z"
+                            )],
+                            ttl: None,
+                            allow_outside_schedule: false,
+                            metadata: json!({}),
+                        })
+                        .await,
+                    Err(Error::InsufficientCapacity(_))
+                ),
+                "confirm won, so capacity stays occupied"
+            );
+        }
+        (Err(Error::HoldNotActive), Ok(released)) => {
+            assert_eq!(released.status, HoldStatus::Released);
+            let rebooked = h
+                .service
+                .create_hold(CreateHold {
+                    tenant_id: tenant,
+                    allocations: vec![alloc(
+                        &resource,
+                        "2026-07-14T07:00:00Z",
+                        "2026-07-14T08:00:00Z",
+                    )],
+                    ttl: None,
+                    allow_outside_schedule: false,
+                    metadata: json!({}),
+                })
+                .await
+                .expect("released hold frees capacity");
+            h.service
+                .release_hold(tenant, rebooked.id)
+                .await
+                .expect("release rebooked hold");
+        }
+        (confirm, release) => {
+            panic!("confirm and release cannot both win: confirm={confirm:?}, release={release:?}")
+        }
+    }
+
+    // 3. Concurrent reschedule vs cancel on the same confirmed booking.
+    let resource = setup_workshop(
+        &h,
+        tenant,
+        "staff",
+        "Cancel race",
+        ResourcePolicy::default(),
+    )
+    .await;
+    let hold = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("hold for cancel race");
+    let booking = h
+        .service
+        .confirm_hold(ConfirmHold {
+            tenant_id: tenant,
+            hold_id: hold.id,
+            metadata: json!({}),
+        })
+        .await
+        .expect("confirm before cancel race");
+    let reschedule = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let booking_id = booking.id;
+        let resource_id = resource.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .reschedule_booking(RescheduleBooking {
+                    tenant_id: tenant,
+                    booking_id,
+                    allocations: vec![AllocationRequest {
+                        resource_id,
+                        during: range("2026-07-14T08:00:00Z", "2026-07-14T09:00:00Z"),
+                        units: units(1),
+                    }],
+                    allow_outside_schedule: false,
+                })
+                .await
+        })
+    };
+    let cancel = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let booking_id = booking.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .cancel_booking(CancelBooking {
+                    tenant_id: tenant,
+                    booking_id,
+                    reason: Some("race with reschedule".into()),
+                })
+                .await
+        })
+    };
+    let reschedule_result = reschedule.await.expect("reschedule task panicked");
+    let cancel_result = cancel.await.expect("cancel task panicked");
+    let cancelled = cancel_result.expect("cancel succeeds or is idempotent");
+    assert_eq!(cancelled.status, BookingStatus::Cancelled);
+    match reschedule_result {
+        Ok(rescheduled) => assert_eq!(rescheduled.status, BookingStatus::Confirmed),
+        Err(Error::InvalidTransition {
+            from: BookingStatus::Cancelled,
+            ..
+        }) => {}
+        Err(other) => panic!("unexpected reschedule race error: {other:?}"),
+    }
+    let final_booking = h
+        .service
+        .get_booking(tenant, booking.id)
+        .await
+        .expect("read booking");
+    assert_eq!(final_booking.status, BookingStatus::Cancelled);
+    // Both the original and the rescheduled intervals are free after the cancellation.
+    let first_slot = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("original slot is free after cancel");
+    let second_slot = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T08:00:00Z",
+                "2026-07-14T09:00:00Z",
+            )],
+            ttl: None,
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("rescheduled slot is free after cancel");
+    h.service
+        .release_hold(tenant, first_slot.id)
+        .await
+        .expect("release first slot");
+    h.service
+        .release_hold(tenant, second_slot.id)
+        .await
+        .expect("release second slot");
+
+    // 4. Expired hold: concurrent confirm fails with HoldExpired while a new hold reuses the slot.
+    let resource = setup_workshop(
+        &h,
+        tenant,
+        "staff",
+        "Expiry race",
+        ResourcePolicy::default(),
+    )
+    .await;
+    let expiring = h
+        .service
+        .create_hold(CreateHold {
+            tenant_id: tenant,
+            allocations: vec![alloc(
+                &resource,
+                "2026-07-14T07:00:00Z",
+                "2026-07-14T08:00:00Z",
+            )],
+            ttl: Some(Duration::from_secs(10 * 60)),
+            allow_outside_schedule: false,
+            metadata: json!({}),
+        })
+        .await
+        .expect("expiring hold");
+    h.clock.advance(Duration::from_secs(11 * 60));
+    let confirm = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let hold_id = expiring.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .confirm_hold(ConfirmHold {
+                    tenant_id: tenant,
+                    hold_id,
+                    metadata: json!({}),
+                })
+                .await
+        })
+    };
+    let rebook = {
+        let store = h.store.clone();
+        let clock = h.clock.clone();
+        let resource_id = resource.id;
+        tokio::spawn(async move {
+            BookingService::new(store, Arc::new(clock), ServiceConfig::default())
+                .create_hold(CreateHold {
+                    tenant_id: tenant,
+                    allocations: vec![AllocationRequest {
+                        resource_id,
+                        during: range("2026-07-14T07:00:00Z", "2026-07-14T08:00:00Z"),
+                        units: units(1),
+                    }],
+                    ttl: None,
+                    allow_outside_schedule: false,
+                    metadata: json!({}),
+                })
+                .await
+        })
+    };
+    let confirm_result = confirm.await.expect("confirm task panicked");
+    let rebook_result = rebook.await.expect("rebook task panicked");
+    assert!(
+        matches!(confirm_result, Err(Error::HoldExpired)),
+        "expired hold cannot be confirmed: {confirm_result:?}"
+    );
+    let rebooked = rebook_result.expect("expired hold must not block the slot");
+    assert_eq!(rebooked.status, HoldStatus::Active);
 }

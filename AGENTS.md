@@ -43,6 +43,9 @@ cargo bench -p booking-core --bench core --locked -- --quick
 cargo bench -p booking-http --bench http --locked -- --quick    # in-process router + SQLite (needs store-sqlite)
 cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=80% lines)
 cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-core -f crates/booking-core/src/schedule.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-core -f crates/booking-core/src/service.rs --timeout 30 --baseline=skip
+cargo mutants -p booking-http -f crates/booking-http/src/error.rs --timeout 30 --baseline=skip
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked
 node scripts/build-llms.mjs --check
 mdbook build docs-site          # mdBook 0.5.4
@@ -108,7 +111,8 @@ match the utoipa annotations.
   `conformance (ubuntu-latest)`, `conformance (windows-latest)`, `postgres`, `postgres 15`,
   `postgres 16`, `postgres 18`, `cargo-deny`, `fuzz`, `bench`, `docker` and `dependency-review`.
   Scheduled/manual workflows: `Security audit` (weekly cargo-deny) and `Mutation testing`
-  (weekly cargo-mutants report artifact).
+  (weekly cargo-mutants matrix over core availability/schedule/service and HTTP error mapping,
+  one report artifact per module).
 - Workflow actions are pinned to commit SHAs; keep `persist-credentials: false` and least-privilege
   `permissions` when editing `.github/workflows/`. Never add long-lived publish tokens: crates are
   published through crates.io Trusted Publishing (`.github/workflows/publish.yml`, OIDC).

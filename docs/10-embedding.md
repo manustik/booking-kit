@@ -188,8 +188,9 @@ patterns (materialized unit rows, `EXCLUDE USING gist`, schema-scoped migrations
 `booking-conformance::run_all(factory)` runs the same behavioural suite against memory, SQLite and
 PostgreSQL stores in CI. It covers resources and schedules, DST resolution, holds and expiry,
 booking lifecycle, capacity pools and multi-resource atomicity, availability queries, events and
-listing, rescheduling, `QuoteProvider`/`IdGenerator`, input limits and the parallel
-no-overbooking race.
+listing, rescheduling, `QuoteProvider`/`IdGenerator`, input limits, the parallel
+no-overbooking race and concurrent transition races (double confirm, confirm vs release,
+reschedule vs cancel and expired hold vs re-booking).
 
 `booking-conformance` is **not published to crates.io** (it is a dev-only crate). Use it as a git
 dependency in your store crate:

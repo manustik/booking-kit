@@ -158,9 +158,10 @@ Scheduled and manual workflows:
 
 - `audit.yml` (`Security audit`, weekly): runs `cargo-deny check` so new advisories are caught even
   without dependency changes.
-- `mutants.yml` (`Mutation testing`, weekly + manual dispatch with `package`/`file` inputs): runs
-  `cargo-mutants` on `booking-core` (default `availability.rs`) and uploads the `mutants.out`
-  report artifact.
+- `mutants.yml` (`Mutation testing`, weekly + manual dispatch): runs `cargo-mutants` in a matrix
+  over `booking-core` (`availability.rs`, `schedule.rs`, `service.rs`) and `booking-http`
+  (`error.rs`), uploading one `mutants.out` report artifact per module (4 parallel jobs, 90-minute
+  timeout each).
 - `release.yml` (tag push + manual dry run): builds the release binaries; `docs.yml` and the
   observability checks are described above/below.
 
