@@ -9,6 +9,12 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [1.4.1](https://github.com/manustik/booking-kit/compare/v1.4.0...v1.4.1) - 2026-12-31
+
+### Other
+
+- add concurrency transition races and expand mutation testing matrix ([#66](https://github.com/manustik/booking-kit/pull/66))
+
 ## [1.4.0](https://github.com/manustik/booking-kit/compare/v1.3.0...v1.4.0) - 2026-12-31
 
 ### Added
