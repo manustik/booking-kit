@@ -296,7 +296,8 @@ one place, and every store can be audited against the same orchestration tests.
 - IDs are UUID strings.
 - **Auth**: `Authorization: Bearer <api-key>`. The key maps to exactly one tenant; the tenant is
   never taken from the URL or body. Keys are 256-bit random values shown once at creation; only
-  their SHA-256 hash is stored (`api_keys` table, created with `bookingd api-key create`).
+  their SHA-256 hash is stored (`api_keys` table, managed with `bookingd api-key
+  create|list|rotate|revoke`).
 - **Errors**: `application/problem+json` (RFC 9457):
 
 ```json
@@ -325,13 +326,15 @@ empty.
   - failed operations (4xx/5xx) release the key so the client can retry.
 - **Rate limiting**: when `bookingd` is started with `--rate-limit-rps` (or the router is built via
   `build_router_with_rate_limit`), every authenticated `/v1` request consumes one token per tenant
-  from a token bucket (burst defaults to the RPS). Exhausted buckets return
-  `429 rate_limited` problem+json with a `Retry-After` header in seconds. Disabled by default;
-  `/healthz`, `/readyz` and `/metrics` are never rate limited.
+  from a token bucket (burst defaults to the RPS). Rate-limited `/v1` responses carry
+  `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (delta-seconds until the bucket is
+  full); exhausted buckets return `429 rate_limited` problem+json with a `Retry-After` header in
+  seconds. Disabled by default; `/healthz`, `/readyz` and `/metrics` are never rate limited.
 - **Observability headers**: every response includes `x-request-id` (a client-supplied value of
   1..=128 `A-Za-z0-9._-` characters is echoed; anything else is replaced by a generated UUID).
   When OTLP trace export is enabled, responses also include a W3C `traceparent` header and logs
-  carry `request_id` and `trace_id`. See [`06-operations.md`](06-operations.md#observability).
+  carry `request_id` and `trace_id`; a valid incoming W3C `traceparent` becomes the parent of the
+  request span (invalid values are ignored). See [`06-operations.md`](06-operations.md#observability).
 - **Pagination**: bookings use `limit` (default 50, max 200) + opaque `cursor`; response
   `{ "items": [...], "next_cursor": "..." }`. Resource listing returns `{ "items": [...] }`.
 - **Health**: `GET /healthz` (process up), `GET /readyz` (store reachable; 503 problem when not).
@@ -342,8 +345,9 @@ empty.
 - **OpenAPI**: generated from the handlers with utoipa (`booking_http::openapi()`) and committed as
   `openapi.json`; a test fails if the committed file drifts from the generated document.
 - **Implemented** (`crates/booking-http`): all endpoints below, API keys hashed with SHA-256
-  (`create` and `revoke` CLI), idempotency, problem+json errors, 64 KiB body limit, CLI
-  subcommands `bookingd serve`, `bookingd api-key create|revoke` and `bookingd sweep`.
+  (`create`, `list`, `rotate` and `revoke` CLI), idempotency, problem+json errors, 64 KiB body
+  limit, CLI subcommands `bookingd serve`, `bookingd api-key create|list|rotate|revoke` and
+  `bookingd sweep`.
 - **Quotes**: when a `QuoteProvider` is configured, holds and bookings carry an optional opaque
   `quote` JSON field (omitted when absent). Holds copy their snapshot to the booking on confirm;
   reschedule recomputes it when a provider is configured.

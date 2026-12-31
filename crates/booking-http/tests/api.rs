@@ -2213,13 +2213,28 @@ async fn input_hardening_limits() {
 async fn rate_limiting_is_per_tenant_and_returns_retry_after() {
     let app = test_app_full(None, Some((1, 2))).await;
 
-    for _ in 0..2 {
+    let header = |response: &TestResponse, name: &str| -> String {
+        response
+            .headers
+            .get(name)
+            .unwrap_or_else(|| panic!("missing {name} header"))
+            .to_str()
+            .expect("ascii header")
+            .to_owned()
+    };
+    for expected_remaining in ["1", "0"] {
         let response = send(
             &app,
             request(Method::GET, "/v1/resources", Some(&app.token_a), &[], None),
         )
         .await;
         assert_eq!(response.status, StatusCode::OK);
+        assert_eq!(header(&response, "ratelimit-limit"), "2");
+        assert_eq!(header(&response, "ratelimit-remaining"), expected_remaining);
+        assert!(
+            header(&response, "ratelimit-reset").parse::<u64>().is_ok(),
+            "ratelimit-reset must be delta-seconds"
+        );
     }
     let limited = send(
         &app,
@@ -2228,6 +2243,12 @@ async fn rate_limiting_is_per_tenant_and_returns_retry_after() {
     .await;
     assert_eq!(limited.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(limited.code(), "rate_limited");
+    assert_eq!(header(&limited, "ratelimit-limit"), "2");
+    assert_eq!(header(&limited, "ratelimit-remaining"), "0");
+    assert!(
+        header(&limited, "ratelimit-reset").parse::<u64>().unwrap() >= 1,
+        "reset should point at the next refill window"
+    );
     assert_eq!(
         limited.headers.get(header::CONTENT_TYPE).unwrap(),
         "application/problem+json"
@@ -2248,17 +2269,29 @@ async fn rate_limiting_is_per_tenant_and_returns_retry_after() {
         .unwrap();
     assert!(retry_after.parse::<u64>().unwrap() >= 1, "{retry_after}");
 
-    // Another tenant has an independent bucket.
+    // Another tenant has an independent bucket and its own headers.
     let other_tenant = send(
         &app,
         request(Method::GET, "/v1/resources", Some(&app.token_b), &[], None),
     )
     .await;
     assert_eq!(other_tenant.status, StatusCode::OK);
+    assert_eq!(header(&other_tenant, "ratelimit-limit"), "2");
+    assert_eq!(header(&other_tenant, "ratelimit-remaining"), "1");
 
-    // Health endpoints are not rate limited.
+    // Health endpoints are not rate limited and carry no rate-limit headers.
     let health = send(&app, request(Method::GET, "/healthz", None, &[], None)).await;
     assert_eq!(health.status, StatusCode::OK);
+    assert!(health.headers.get("ratelimit-limit").is_none());
+
+    // Invalid credentials still get the normal 401 response, not a rate-limit rejection.
+    let unauthorized = send(
+        &app,
+        request(Method::GET, "/v1/resources", Some("bk_wrong"), &[], None),
+    )
+    .await;
+    assert_eq!(unauthorized.status, StatusCode::UNAUTHORIZED);
+    assert!(unauthorized.headers.get("ratelimit-limit").is_none());
 }
 
 #[test]

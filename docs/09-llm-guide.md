@@ -455,8 +455,9 @@ All API errors are `application/problem+json` with `type`, `title`, `status`, `c
 ## 9. Safety and guardrails
 
 - **Keep API keys and ingestion tokens out of the model context.** Inject `Authorization` in the
-  tool executor; never log it. `bookingd` stores only SHA-256 hashes of keys; revoke a key with
-  `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>`.
+  tool executor; never log it. `bookingd` stores only SHA-256 hashes of keys; manage them with
+  `bookingd api-key list|rotate|revoke --tenant <tenant-uuid>` (`rotate` atomically replaces a
+  key and prints the new token once).
 - **The tenant is the key.** A model given one tenant's key cannot read or write another tenant's
   data (cross-tenant ids return `404`).
 - **Problem details never include stack traces or secrets**; details of internal store errors go to
