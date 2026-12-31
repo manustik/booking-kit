@@ -27,7 +27,7 @@
   <a href="https://github.com/manustik/booking-kit/releases">Releases</a>
 </p>
 
-> Status: **v1.3.0 - stable public API** - `booking-core`, the three stores (memory, SQLite,
+> Status: **v1.4.0 - stable public API** - `booking-core`, the three stores (memory, SQLite,
 > PostgreSQL), the shared `booking-conformance` suite, the `bookingd` HTTP server (`booking-http`),
 > five runnable vertical examples (`booking-examples`), property tests, fuzz targets and Criterion
 > benchmarks. Semver applies from 1.0.0; see [`docs/05-roadmap.md`](docs/05-roadmap.md) and the
@@ -74,13 +74,13 @@ product concerns; the kernel gives them a clean place to plug in.
 
 | Crate | Responsibility | Status |
 |---|---|---|
-| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v1.3.0 |
-| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v1.3.0 |
-| `booking-conformance` | Shared conformance suite every store must pass. | v1.3.0 |
-| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v1.3.0 |
-| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v1.3.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, optional OTLP traces/metrics/logs, sweep, Docker image. | v1.3.0 |
-| `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v1.3.0 |
+| `booking-core` | Domain types, validation, availability engine, service layer, `Store` port. Pure, no I/O. | v1.4.0 |
+| `booking-store-memory` | In-memory reference store (tests, docs, examples). | v1.4.0 |
+| `booking-conformance` | Shared conformance suite every store must pass. | v1.4.0 |
+| `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v1.4.0 |
+| `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v1.4.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, optional OTLP traces/metrics/logs, sweep, Docker image. | v1.4.0 |
+| `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v1.4.0 |
 
 ## Quick look (library)
 

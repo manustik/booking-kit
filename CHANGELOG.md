@@ -9,6 +9,20 @@ Before 1.0, minor releases may contain breaking changes; they are always listed 
 
 ## [Unreleased]
 
+## [1.4.0](https://github.com/manustik/booking-kit/compare/v1.3.0...v1.4.0) - 2026-12-31
+
+### Added
+
+- *(release)* generate CycloneDX SBOMs for binaries and raise coverage gate ([#65](https://github.com/manustik/booking-kit/pull/65))
+- *(http)* harden rate limiting, trace propagation and API key lifecycle ([#63](https://github.com/manustik/booking-kit/pull/63))
+- *(http)* add optional OTLP metrics and logs export ([#61](https://github.com/manustik/booking-kit/pull/61))
+- *(http)* add in-process Criterion benchmarks ([#55](https://github.com/manustik/booking-kit/pull/55))
+
+### Other
+
+- add embedding and custom store guide ([#64](https://github.com/manustik/booking-kit/pull/64))
+- add social card, Open Graph tags and Pista Padel screenshot ([#39](https://github.com/manustik/booking-kit/pull/39))
+
 ## [1.3.0] - 2026-12-29
 
 Distribution, observability stack, quality gates and a complete reference product (additive minor
