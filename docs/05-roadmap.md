@@ -259,9 +259,12 @@ iCal).
   `fix(core): ...` or `feat(core)!: ...`.
 - The release PR carries CI checks when the optional `RELEASE_PLZ_TOKEN` secret (fine-grained PAT
   with Contents and Pull requests read/write) is configured; with the default `GITHUB_TOKEN` the
-  PR is still created, but its checks only run after closing and reopening it once. Tagging and
-  publishing remain manual (`vX.Y.Z` tag + `publish.yml`) because `publish.yml` is the crates.io
-  Trusted Publisher workflow and tags pushed by `GITHUB_TOKEN` do not trigger other workflows.
+  PR is still created, but its checks only run after closing and reopening it once. Because
+  `openapi.json` embeds `info.version`, the release branch must also regenerate the committed
+  contract (`UPDATE_OPENAPI=1 cargo test -p booking-http --test api openapi_document_matches_committed_contract`)
+  and push it as a maintainer, which triggers the PR checks. Tagging and publishing remain manual
+  (`vX.Y.Z` tag + `publish.yml`) because `publish.yml` is the crates.io Trusted Publisher workflow
+  and tags pushed by `GITHUB_TOKEN` do not trigger other workflows.
 - Publish order on release: `booking-core` → stores → `booking-http`; CI uses `cargo publish
   --dry-run` for all crates before tagging.
 - Tags: `vX.Y.Z`. Crates.io tokens and registry credentials are secrets → register them in the
