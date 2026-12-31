@@ -71,6 +71,11 @@ jobs:
       - name: LLM documentation is up to date
         run: node scripts/build-llms.mjs --check
 
+      - name: SBOM generator smoke check
+        run: |
+          node scripts/sbom.mjs --target x86_64-unknown-linux-gnu --version ci --output sbom.cdx.json
+          node -e "const s=require('./sbom.cdx.json'); if (s.bomFormat!=='CycloneDX'||s.specVersion!=='1.5'||s.components.length<100) { console.error('invalid SBOM'); process.exit(1); } console.log('SBOM components:', s.components.length)"
+
       - name: docs
         run: cargo doc --no-deps --workspace --locked
         env:
@@ -102,7 +107,7 @@ jobs:
       - name: Coverage report (lcov + minimum line coverage)
         run: |
           set -euo pipefail
-          cargo llvm-cov --workspace --locked --lcov --output-path lcov.info --fail-under-lines 60 | tee coverage-summary.txt
+          cargo llvm-cov --workspace --locked --lcov --output-path lcov.info --fail-under-lines 80 | tee coverage-summary.txt
           {
             echo '### Coverage summary'
             echo '```'
