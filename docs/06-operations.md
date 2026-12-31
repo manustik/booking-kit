@@ -117,22 +117,44 @@ command is safe to run online (short transactions, no table locks beyond row loc
   value (1-128 chars of `A-Za-z0-9._-`) is echoed, otherwise `bookingd` generates a UUID. The same
   id appears in the request log line. When trace export is enabled, responses also carry a W3C
   `traceparent` header and log lines include the 32-hex `trace_id`.
-- **OpenTelemetry (optional, OTLP/HTTP)** - set `--otel-endpoint http://collector:4318/v1/traces`
-  (or `BOOKING_OTEL_ENDPOINT`; full URL used verbatim), or the standard
-  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (verbatim) / `OTEL_EXPORTER_OTLP_ENDPOINT` (base URL,
-  `/v1/traces` appended). Traces are exported as OTLP/HTTP protobuf in batches; the service name is
-  `OTEL_SERVICE_NAME` or `bookingd`. Each HTTP request produces a server span (`http_request` with
-  method, path, status, request id) and each store round trip a child span (`store.query` with
-  `db.system` = `sqlite`/`postgresql` and `db.operation.name`) — no SQL text or request bodies are
-  captured. Export requires the default `otel` Cargo feature of `booking-http`; pending spans are
-  flushed on graceful shutdown. OTLP metrics/logs export and gRPC transport are not included (use
-  Prometheus `/metrics` and stdout logs).
+- **OpenTelemetry (optional, OTLP/HTTP)** - three independent signals, all exported as OTLP/HTTP
+  protobuf with resource service name `OTEL_SERVICE_NAME` or `bookingd`; full endpoint URLs are
+  used verbatim and validated at startup (`http://` or `https://` with a host, no whitespace):
+  - **Traces** - set `--otel-endpoint http://collector:4318/v1/traces` (`BOOKING_OTEL_ENDPOINT`),
+    or the standard `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (verbatim) / `OTEL_EXPORTER_OTLP_ENDPOINT`
+    (base URL, `/v1/traces` appended). Each HTTP request produces a server span (`http_request`
+    with method, path, status, request id) and each store round trip a child span (`store.query`
+    with `db.system` = `sqlite`/`postgresql` and `db.operation.name`) - no SQL text or request
+    bodies are captured.
+  - **Metrics** - opt-in: set `--otel-metrics-endpoint http://collector:4318/v1/metrics`
+    (`BOOKING_OTEL_METRICS_ENDPOINT`) or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`. A periodic reader
+    (15 s) exports `bookingd.http.requests`, `bookingd.http.responses` (attribute `class` =
+    `2xx`/`4xx`/`5xx`/`other`) and the `bookingd.http.request.duration` histogram (seconds, same
+    explicit buckets as `/metrics`), mirroring the Prometheus counters. `OTEL_EXPORTER_OTLP_ENDPOINT`
+    alone does not enable metrics.
+  - **Logs** - opt-in: set `--otel-logs-endpoint http://collector:4318/v1/logs`
+    (`BOOKING_OTEL_LOGS_ENDPOINT`) or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`. A
+    `tracing` -> OpenTelemetry bridge exports events at the configured `RUST_LOG` level (request
+    lines, startup, warnings/errors) while stdout text/JSON logs are unchanged.
+    `OTEL_EXPORTER_OTLP_ENDPOINT` alone does not enable logs.
+
+  Export requires the default `otel` Cargo feature of `booking-http`; pending spans, metrics and
+  logs are flushed on graceful shutdown. OTLP/gRPC transport and automatic/propagated trace
+  sampling are not included. **Smoke check against a collector:** start an OTLP/HTTP receiver (for
+  example the `observability/` stack), run `bookingd --database demo.sqlite serve --bind
+  127.0.0.1:8080` with `BOOKING_OTEL_ENDPOINT=http://127.0.0.1:4318/v1/traces`,
+  `BOOKING_OTEL_METRICS_ENDPOINT=http://127.0.0.1:4318/v1/metrics`,
+  `BOOKING_OTEL_LOGS_ENDPOINT=http://127.0.0.1:4318/v1/logs`, call `GET /healthz`, and check that
+  the collector receives a log immediately, a trace within a few seconds and a metric batch within
+  15 s. `/metrics` keeps working independently.
 - **Health** - `GET /healthz` (process up) for liveness; `GET /readyz` (runs `SELECT 1` against the
   store; `503` problem+json when unreachable) for readiness.
 - **Local observability stack**: [`observability/`](../observability/README.md) contains a ready-made
-  Compose overlay with Prometheus (scraping `/metrics`, with alert rules for downtime, 5xx rate,
-  p95 latency and elevated 4xx), Grafana (provisioned `bookingd overview` dashboard), Tempo +
-  OpenTelemetry Collector (OTLP traces), and Loki + Grafana Alloy (Docker JSON logs). Start it with
+  Compose overlay with Prometheus (scraping `/metrics` plus the collector's exported OTLP metrics,
+  with alert rules for downtime, 5xx rate, p95 latency and elevated 4xx), Grafana (provisioned
+  `bookingd overview` dashboard), Tempo + OpenTelemetry Collector (OTLP traces, metrics and logs),
+  and Loki + Grafana Alloy (Docker JSON logs). The collector forwards OTLP metrics to Prometheus
+  and OTLP logs to Loki; the overlay enables all three OTLP signals on `bookingd`. Start it with
   `docker compose -f docker-compose.yml -f observability/docker-compose.observability.yml up -d --build`
   and open <http://127.0.0.1:3000>. CI validates the Compose overlay and the Prometheus config and
   rules on every PR.
@@ -167,7 +189,9 @@ command is safe to run online (short transactions, no table locks beyond row loc
   | `--rate-limit-rps` | `BOOKING_RATE_LIMIT_RPS` | unset (disabled) |
   | `--rate-limit-burst` | `BOOKING_RATE_LIMIT_BURST` | same as RPS |
   | `--log-format` (global) | `LOG_FORMAT` | `text` (`json` for structured logs) |
-  | `--otel-endpoint` (global) | `BOOKING_OTEL_ENDPOINT` (also `OTEL_*` endpoint vars) | unset (OTLP trace export disabled) |
+  | `--otel-endpoint` (global) | `BOOKING_OTEL_ENDPOINT` (also `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_ENDPOINT`) | unset (OTLP trace export disabled) |
+  | `--otel-metrics-endpoint` (global) | `BOOKING_OTEL_METRICS_ENDPOINT` (also `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`) | unset (OTLP metrics export disabled) |
+  | `--otel-logs-endpoint` (global) | `BOOKING_OTEL_LOGS_ENDPOINT` (also `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`) | unset (OTLP logs export disabled) |
 
   `bookingd` refuses to start on zero/invalid limits or when the default hold TTL exceeds the
   maximum hold TTL. Embedders can use the same knobs through `ServiceConfig`,
@@ -299,9 +323,10 @@ ceiling.
   contain request id, trace id (when tracing is enabled), method, path (ids in path), status and
   latency, not request bodies or tokens. Client-supplied `x-request-id` values are only echoed when
   they are 1-128 ASCII `A-Za-z0-9._-` characters (otherwise replaced), so they cannot inject log
-  lines or headers. Traces capture span metadata only (no SQL text or bodies); send them to a
-  collector you trust (OTLP/HTTP, TLS per endpoint URL). Do not log metadata or `QuoteSnapshot`
-  contents.
+  lines or headers. Traces capture span metadata only (no SQL text or bodies), OTLP metrics are
+  aggregate counters/histograms and OTLP logs carry the same fields as stdout logs; send OTLP
+  telemetry to a collector you trust (OTLP/HTTP, TLS per endpoint URL). Do not log metadata or
+  `QuoteSnapshot` contents.
 - **Pricing and metadata are product data**: `QuoteProvider` runs in your process; its snapshot is
   stored/emitted verbatim, so validate it in your adapter if size or content matters.
 
@@ -314,7 +339,11 @@ ceiling.
   the row locks + exclusion constraint coordinate writers.
 - The built-in rate limiter is a per-tenant token bucket (requests/second); there is no
   concurrent-request limiter or quota/billing layer.
-- OpenTelemetry tracing exports OTLP/HTTP protobuf only (traces only, no OTLP metrics/logs or
-  gRPC transport). Spans cover HTTP requests and store round trips; the exporter uses the SDK's
-  default batching/sampling and does not instrument individual SQL statements. `bookingd` exports
-  one span per request and per store operation, so very chatty workloads produce many spans.
+- OpenTelemetry exports OTLP/HTTP protobuf only (no gRPC transport). Spans cover HTTP requests and
+  store round trips; the exporter uses the SDK's default batching/sampling and does not instrument
+  individual SQL statements. `bookingd` exports one span per request and per store operation, so
+  very chatty workloads produce many spans. OTLP metrics mirror the aggregate `/metrics` counters
+  and latency histogram (no per-route/per-tenant labels or domain counters) and are pushed every
+  15 s; OTLP logs bridge the same `tracing` events written to stdout (no request bodies, no OTLP
+  log-level/metrics SDK tuning flags beyond `RUST_LOG` and `OTEL_SERVICE_NAME`). Metrics and logs
+  stay disabled unless their signal-specific endpoint flag/environment variable is set.

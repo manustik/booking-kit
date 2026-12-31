@@ -49,7 +49,7 @@ Components:
 |---|---|---|
 | `booking-core` | Rust | Domain types, validation, availability engine, service layer, `Store` port |
 | `booking-store-memory` / `-sqlite` / `-postgres` | Rust | Store implementations (tests, single-node SQLite, PostgreSQL with anti-overbooking constraints) |
-| `booking-http` (`bookingd`) | Rust | Axum HTTP server + reusable router, OpenAPI 3.1, bearer API keys, idempotency, rate limiting, metrics, OTLP traces |
+| `booking-http` (`bookingd`) | Rust | Axum HTTP server + reusable router, OpenAPI 3.1, bearer API keys, idempotency, rate limiting, metrics, OTLP traces/metrics/logs |
 | `booking-kit-companion` | Go (separate repo) | Optional automation: reminders, signed webhooks with retries/DLQ, iCal feed, dashboard |
 
 ## 3. Choose the integration path
@@ -83,7 +83,8 @@ docker compose run --rm bookingd api-key create \
 
 Useful environment variables/flags for `serve`: `DATABASE_URL`, `BIND_ADDR`,
 `BOOKING_RATE_LIMIT_RPS`/`--rate-limit-rps`, `BOOKING_RATE_LIMIT_BURST`, `--log-format json`,
-`--otel-endpoint` (OTLP traces), and the `BOOKING_*` input limits documented in
+`--otel-endpoint` (OTLP traces), `--otel-metrics-endpoint` / `--otel-logs-endpoint` (opt-in OTLP
+metrics and logs), and the `BOOKING_*` input limits documented in
 [`06-operations.md`](06-operations.md). Health probes: `GET /healthz`, `GET /readyz`.
 
 ## 5. End-to-end HTTP recipes
@@ -470,7 +471,7 @@ All API errors are `application/problem+json` with `type`, `title`, `status`, `c
   hold/booking/reschedule; default query range 31 days, allocation duration 366 days; pages max
   200; idempotency keys 255 chars. See [`06-operations.md`](06-operations.md#input-limits-and-dos-bounds).
 - **Production posture:** terminate TLS in front of `bookingd`, enable `--rate-limit-rps` (or do
-  global limiting at the proxy), keep backups of SQLite/PostgreSQL, and send OTLP traces only to a
+  global limiting at the proxy), keep backups of SQLite/PostgreSQL, and send OTLP telemetry (traces, metrics, logs) only to a
   collector you trust.
 
 ## 10. Rust embedding (when the agent writes code)

@@ -49,8 +49,8 @@ for a time interval*.
 - Reference HTTP server `bookingd` (`booking-http`): axum, OpenAPI, bearer API keys (create and
   revoke CLI), idempotent mutations, atomic rescheduling, soft-delete, Prometheus `/metrics`
   (counters + latency histogram), structured/JSON request logs with request and trace ids,
-  optional OpenTelemetry OTLP/HTTP traces (HTTP + store spans), `bookingd sweep` maintenance,
-  Docker image + Compose file
+  optional OpenTelemetry OTLP/HTTP traces (HTTP + store spans), metrics and logs,
+  `bookingd sweep` maintenance, Docker image + Compose file
 - Extension points: `QuoteProvider` (opaque pricing snapshot stored on holds/bookings/events) and
   pluggable `IdGenerator`/`Clock` for deterministic integrations and tests
 - Five runnable vertical examples (hotel, salon, restaurant, padel court, equipment rental) with
@@ -72,7 +72,7 @@ product concerns; the kernel gives them a clean place to plug in.
 | `booking-conformance` | Shared conformance suite every store must pass. | v1.3.0 |
 | `booking-store-sqlite` | SQLite store for single-node deployments (embedded migrations, WAL, `BEGIN IMMEDIATE`). | v1.3.0 |
 | `booking-store-postgres` | PostgreSQL store with DB-enforced anti-overbooking (`EXCLUDE USING gist`, row locks). | v1.3.0 |
-| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, optional OTLP tracing, sweep, Docker image. | v1.3.0 |
+| `booking-http` (`bookingd`) | Reference HTTP server and reusable axum router: OpenAPI 3.1, API-key auth, idempotency, reschedule, metrics, optional OTLP traces/metrics/logs, sweep, Docker image. | v1.3.0 |
 | `booking-examples` | Runnable vertical examples (hotel, salon, restaurant, court, rental) with deterministic output; not published. | v1.3.0 |
 
 ## Quick look (library)
@@ -174,20 +174,22 @@ cosign verify ghcr.io/manustik/bookingd:1.3.0 \
 gh attestation verify oci://ghcr.io/manustik/bookingd:1.3.0 --repo manustik/booking-kit
 ```
 
-For a local Grafana + Prometheus + Tempo + Loki stack wired to `bookingd`'s metrics, OTLP traces
-and JSON logs, see [`observability/README.md`](observability/README.md) (Compose overlay with a
-provisioned dashboard and alert rules).
+For a local Grafana + Prometheus + Tempo + Loki stack wired to `bookingd`'s metrics, OTLP traces,
+metrics and logs plus JSON stdout logs, see [`observability/README.md`](observability/README.md)
+(Compose overlay with a provisioned dashboard and alert rules).
 
 The full contract lives in [`openapi.json`](openapi.json), generated from the handlers with utoipa;
 a test fails if the committed file drifts. Cargo features: `store-sqlite` (default),
 `store-postgres` (accepts `postgres://` URLs; the Docker image already enables it) and `otel`
-(default; OpenTelemetry OTLP/HTTP trace export).
+(default; OpenTelemetry OTLP/HTTP export for traces, metrics and logs).
 
 Operations: `POST /v1/bookings/{id}/reschedule` (atomic, idempotent), `DELETE /v1/resources/{id}`
 (soft delete), `GET /metrics` (Prometheus counters and latency histogram), and `bookingd sweep
 [--outbox-retention-days N]` for maintenance. `bookingd serve` also accepts runtime controls
-(limits, hold TTLs, `--log-format json` and `--otel-endpoint` for OTLP traces), all with matching
-`BOOKING_*`/`LOG_FORMAT` environment variables (or the standard `OTEL_*` endpoint variables), plus
+(limits, hold TTLs, `--log-format json`, `--otel-endpoint` for OTLP traces, and
+`--otel-metrics-endpoint` / `--otel-logs-endpoint` for OTLP metrics and logs), all with matching
+`BOOKING_*`/`LOG_FORMAT` environment variables (or the standard signal-specific `OTEL_*` endpoint
+variables), plus
 an optional in-process per-tenant rate limiter (`--rate-limit-rps`, `--rate-limit-burst`,
 returning `429 rate_limited` with `Retry-After`). Every response carries `x-request-id` (and
 `traceparent` when tracing is enabled). Backup/restore, tuning, observability and security notes

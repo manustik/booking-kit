@@ -16,6 +16,14 @@ exporters:
     endpoint: tempo:4317
     tls:
       insecure: true
+  # OTLP metrics from bookingd, re-exposed for Prometheus scraping with an `otel_` namespace so
+  # they do not collide with the direct `/metrics` scrape of the same counters.
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    namespace: otel
+  # OTLP logs from bookingd; Loki's native OTLP endpoint appends `/v1/logs` to this base URL.
+  otlphttp/loki:
+    endpoint: http://loki:3100/otlp
   debug:
     verbosity: basic
 
@@ -30,3 +38,11 @@ service:
       receivers: [otlp]
       processors: [memory_limiter, batch]
       exporters: [otlp/tempo]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [prometheus]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/loki]
