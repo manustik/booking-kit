@@ -269,6 +269,7 @@ not depend on it.
 cargo test --workspace --locked
 cargo test -p booking-http --locked
 cargo run -p booking-examples -- all
+cargo run -p booking-examples --example embed --locked
 node demo/run.mjs --smoke
 cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
@@ -307,6 +308,7 @@ on every push to `main`).
 7. [Vertical examples and adoption patterns](docs/07-verticals.md)
 8. [Migration guide: 0.x to 1.0](docs/08-migration.md)
 9. [Using booking-kit with LLMs and agents](docs/09-llm-guide.md)
+10. [Embedding and custom stores](docs/10-embedding.md)
 
 ### Using booking-kit with LLMs and agents
 
@@ -315,7 +317,7 @@ LLMs:
 
 - [`llms.txt`](llms.txt) - concise index of every guide and contract with agent-focused one-liners
   (also served at <https://manustik.github.io/booking-kit/llms.txt>).
-- [`llms-full.txt`](llms-full.txt) - one-file bundle of the README, `AGENTS.md` and `docs/01-09`
+- [`llms-full.txt`](llms-full.txt) - one-file bundle of the README, `AGENTS.md` and `docs/01-10`
   for large-context models (<https://manustik.github.io/booking-kit/llms-full.txt>).
 - [`openapi.json`](openapi.json) - exact HTTP contract, served at
   <https://manustik.github.io/booking-kit/openapi.json>.

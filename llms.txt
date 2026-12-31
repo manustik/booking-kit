@@ -7,7 +7,7 @@ Key facts for agents: the tenant comes only from the bearer API key; timestamps 
 ## For LLMs and agents
 
 - [LLM and agent guide](https://manustik.github.io/booking-kit/09-llm-guide.html): Copy-paste system prompt, verified HTTP recipes, tool/function-calling guidance, error-handling policy and guardrails.
-- [Full documentation bundle](https://manustik.github.io/booking-kit/llms-full.txt): Single-file concatenation of README, AGENTS.md and docs/01-09 for large-context models.
+- [Full documentation bundle](https://manustik.github.io/booking-kit/llms-full.txt): Single-file concatenation of README, AGENTS.md and docs/01-10 for large-context models.
 - [AGENTS.md](https://github.com/manustik/booking-kit/blob/main/AGENTS.md): Repository conventions, commands and rules for coding agents editing this repository.
 - [OpenAPI 3.1 contract](https://manustik.github.io/booking-kit/openapi.json): Complete HTTP paths, schemas, status codes and `429` responses (source of truth for HTTP clients and tool schemas).
 
@@ -22,6 +22,7 @@ Key facts for agents: the tenant comes only from the bearer API key; timestamps 
 - [Operations guide](https://manustik.github.io/booking-kit/06-operations.html): Backends, maintenance/sweep, observability (metrics, logs, OTLP traces), runtime controls, rate limiting, companion, backups, limits and security checklist.
 - [Vertical examples and adoption patterns](https://manustik.github.io/booking-kit/07-verticals.html): The same kernel applied to hotels, salons, restaurants, courts and rentals.
 - [Migration guide: 0.x to 1.0](https://manustik.github.io/booking-kit/08-migration.html): Breaking changes and upgrade steps for the 1.0 API.
+- [Embedding and custom stores](https://manustik.github.io/booking-kit/10-embedding.html): Minimal Rust embedding, `Store`/`StoreTx` contract, conformance suite and porting checklist.
 
 ## Crates and reference code
 
