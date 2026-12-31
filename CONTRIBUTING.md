@@ -143,7 +143,7 @@ CI jobs in `.github/workflows/ci.yml`:
 | Job | What it runs |
 |---|---|
 | `ci` | rustfmt, clippy (`--all-targets -D warnings`), `cargo nextest run --workspace --locked` + doctests, demo smoke, `scripts/load-test.mjs` and `scripts/restore-drill.mjs` against `bookingd`, `scripts/build-llms.mjs --check`, docs with `RUSTDOCFLAGS="-D warnings"` on the canonical toolchain (1.100.1). |
-| `coverage` | `cargo llvm-cov` workspace coverage (lcov report artifact + `--fail-under-lines 60`, summary in the job summary). |
+| `coverage` | `cargo llvm-cov` workspace coverage (lcov report artifact + `--fail-under-lines 80`, summary in the job summary; current line coverage is ~85%). |
 | `msrv` | `cargo test --workspace --locked` on Rust 1.94.0. |
 | `conformance` | `cargo test --workspace --locked` on Ubuntu and Windows. |
 | `conformance (macos-latest)` | macOS test run, opt-in via **Run workflow** (`workflow_dispatch`) with `macos=true` (or locally on a Mac) because GitHub-hosted macOS runners can queue for a long time. |

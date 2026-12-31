@@ -152,10 +152,11 @@ cargo run -p booking-http -- serve --database booking.sqlite --bind 127.0.0.1:80
 ### Prebuilt binaries and signed images
 
 Every `v*` tag attaches `bookingd` binaries (built with SQLite + PostgreSQL support and OTLP
-tracing) to the [GitHub release](https://github.com/manustik/booking-kit/releases) for
+telemetry for traces, metrics and logs) to the [GitHub release](https://github.com/manustik/booking-kit/releases) for
 `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`,
-`x86_64-apple-darwin` and `x86_64-pc-windows-msvc`, plus `SHA256SUMS` and build provenance
-attestations:
+`x86_64-apple-darwin` and `x86_64-pc-windows-msvc`, plus a CycloneDX 1.5 SBOM per target
+(`bookingd-v<version>-<target>.cdx.json`), a combined `SHA256SUMS` and build provenance
+attestations covering archives and SBOMs:
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing          # after downloading the archives
@@ -276,6 +277,7 @@ node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --con
 node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core -- --quick
 cargo bench -p booking-http --bench http -- --quick
+node scripts/sbom.mjs --target x86_64-unknown-linux-gnu --output sbom.cdx.json
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked
@@ -355,7 +357,7 @@ After editing docs or `openapi.json`, regenerate the bundles with `node scripts/
   with `persist-credentials: false` and least-privilege `permissions`. The `ci` job runs tests via
   `cargo-nextest` (+ doctests), a read-path load smoke test (`scripts/load-test.mjs`) against a
   freshly started `bookingd`, and a SQLite backup/restore drill (`scripts/restore-drill.mjs`);
-  `coverage` enforces a minimum line coverage with `cargo-llvm-cov` and uploads the lcov report.
+  `coverage` enforces a minimum line coverage (80%) with `cargo-llvm-cov` and uploads the lcov report.
 
 ## License
 
