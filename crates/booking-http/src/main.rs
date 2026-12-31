@@ -46,6 +46,22 @@ struct Cli {
     #[arg(long, env = "BOOKING_OTEL_ENDPOINT", global = true)]
     otel_endpoint: Option<String>,
 
+    /// OTLP/HTTP metrics endpoint (full URL including `/v1/metrics`, e.g.
+    /// `http://localhost:4318/v1/metrics`) to enable OpenTelemetry metrics export
+    /// (env BOOKING_OTEL_METRICS_ENDPOINT). Also enabled when
+    /// `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` is set; `OTEL_EXPORTER_OTLP_ENDPOINT` alone
+    /// does not enable metrics.
+    #[arg(long, env = "BOOKING_OTEL_METRICS_ENDPOINT", global = true)]
+    otel_metrics_endpoint: Option<String>,
+
+    /// OTLP/HTTP logs endpoint (full URL including `/v1/logs`, e.g.
+    /// `http://localhost:4318/v1/logs`) to enable OpenTelemetry logs export in addition to
+    /// stdout logs (env BOOKING_OTEL_LOGS_ENDPOINT). Also enabled when
+    /// `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT` is set; `OTEL_EXPORTER_OTLP_ENDPOINT` alone does not
+    /// enable logs.
+    #[arg(long, env = "BOOKING_OTEL_LOGS_ENDPOINT", global = true)]
+    otel_logs_endpoint: Option<String>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -218,10 +234,13 @@ enum ApiKeyCommand {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
-    let _telemetry = telemetry::init(
-        cli.log_format,
-        telemetry::otel_endpoint(cli.otel_endpoint.clone()),
-    )?;
+    let otel_endpoints = telemetry::OtelEndpoints::resolve(
+        cli.otel_endpoint.clone(),
+        cli.otel_metrics_endpoint.clone(),
+        cli.otel_logs_endpoint.clone(),
+    )
+    .map_err(Box::<dyn std::error::Error>::from)?;
+    let _telemetry = telemetry::init(cli.log_format, otel_endpoints)?;
     let backend = Backend::connect(&cli.database).await?;
 
     match cli.command {
@@ -463,6 +482,10 @@ mod tests {
             "json",
             "--otel-endpoint",
             "http://collector:4318/v1/traces",
+            "--otel-metrics-endpoint",
+            "http://collector:4318/v1/metrics",
+            "--otel-logs-endpoint",
+            "http://collector:4318/v1/logs",
             "serve",
             "--rate-limit-rps",
             "5",
@@ -474,6 +497,14 @@ mod tests {
         assert_eq!(
             cli.otel_endpoint.as_deref(),
             Some("http://collector:4318/v1/traces")
+        );
+        assert_eq!(
+            cli.otel_metrics_endpoint.as_deref(),
+            Some("http://collector:4318/v1/metrics")
+        );
+        assert_eq!(
+            cli.otel_logs_endpoint.as_deref(),
+            Some("http://collector:4318/v1/logs")
         );
         match cli.command {
             Command::Serve(args) => {

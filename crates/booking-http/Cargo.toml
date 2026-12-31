@@ -28,6 +28,7 @@ store-sqlite = ["dep:booking-store-sqlite", "sqlx/sqlite"]
 store-postgres = ["dep:booking-store-postgres", "sqlx/postgres"]
 otel = [
     "dep:opentelemetry",
+    "dep:opentelemetry-appender-tracing",
     "dep:opentelemetry-otlp",
     "dep:opentelemetry_sdk",
     "dep:tracing-opentelemetry",
@@ -45,6 +46,7 @@ booking-store-sqlite = { workspace = true, optional = true }
 clap.workspace = true
 jiff.workspace = true
 opentelemetry = { workspace = true, optional = true }
+opentelemetry-appender-tracing = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 serde.workspace = true

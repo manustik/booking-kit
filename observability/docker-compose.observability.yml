@@ -18,6 +18,8 @@ services:
     environment:
       LOG_FORMAT: json
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
+      BOOKING_OTEL_METRICS_ENDPOINT: http://otel-collector:4318/v1/metrics
+      BOOKING_OTEL_LOGS_ENDPOINT: http://otel-collector:4318/v1/logs
       OTEL_SERVICE_NAME: bookingd
     depends_on:
       postgres:
@@ -48,6 +50,7 @@ services:
       - "127.0.0.1:4318:4318"
     depends_on:
       - tempo
+      - loki
 
   tempo:
     image: grafana/tempo:latest

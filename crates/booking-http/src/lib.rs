@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 pub use backend::{Backend, CreatedApiKey, IdempotencyBegin, SweepReport};
 pub use error::{ApiError, FieldError, ProblemDetails};
-pub use metrics::Metrics;
+pub use metrics::{HTTP_LATENCY_BUCKETS_SECONDS, Metrics};
 pub use rate_limit::{RateLimitDecision, RateLimiter};
 pub use routes::{AuthTenant, openapi};
 

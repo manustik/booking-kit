@@ -12,3 +12,7 @@ scrape_configs:
       - targets: ["bookingd:8080"]
         labels:
           service: bookingd
+
+  - job_name: otel-collector
+    static_configs:
+      - targets: ["otel-collector:8889"]

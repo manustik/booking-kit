@@ -356,6 +356,9 @@ jobs:
             -v "$PWD/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             -v "$PWD/observability/alerts.yml:/etc/prometheus/alerts.yml:ro" \
             prom/prometheus:latest check config /etc/prometheus/prometheus.yml
+          docker run --rm \
+            -v "$PWD/observability/otel-collector.yml:/etc/otelcol/config.yaml:ro" \
+            otel/opentelemetry-collector-contrib:latest validate --config=/etc/otelcol/config.yaml
 
       - name: Build bookingd image
         run: docker build -t bookingd:ci .
