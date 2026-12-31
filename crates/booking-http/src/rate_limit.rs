@@ -16,6 +16,16 @@ pub struct RateLimitDecision {
     pub retry_after: Duration,
 }
 
+/// Full token-bucket result used by the HTTP middleware to emit `RateLimit-*` headers.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RateLimitSnapshot {
+    pub allowed: bool,
+    pub retry_after: Duration,
+    pub limit: u32,
+    pub remaining: u32,
+    pub reset_after: Duration,
+}
+
 /// Token-bucket limiter keyed by tenant. Refills continuously at `requests_per_second` up to
 /// `burst` tokens; each request consumes one token.
 #[derive(Debug)]
@@ -55,6 +65,19 @@ impl RateLimiter {
 
     /// Checks one request for `tenant` at an explicit instant (deterministic tests).
     pub fn check_at(&self, tenant: TenantId, now: Instant) -> RateLimitDecision {
+        let snapshot = self.check_snapshot_at(tenant, now);
+        RateLimitDecision {
+            allowed: snapshot.allowed,
+            retry_after: snapshot.retry_after,
+        }
+    }
+
+    /// Checks one request and returns the token-bucket state for `RateLimit-*` headers.
+    pub(crate) fn check_snapshot(&self, tenant: TenantId) -> RateLimitSnapshot {
+        self.check_snapshot_at(tenant, Instant::now())
+    }
+
+    pub(crate) fn check_snapshot_at(&self, tenant: TenantId, now: Instant) -> RateLimitSnapshot {
         let mut buckets = self
             .buckets
             .lock()
@@ -74,19 +97,26 @@ impl RateLimiter {
             bucket.last_refill = now;
         }
         bucket.last_seen = now;
-        if bucket.tokens >= 1.0 {
+        let allowed = bucket.tokens >= 1.0;
+        if allowed {
             bucket.tokens -= 1.0;
-            RateLimitDecision {
-                allowed: true,
-                retry_after: Duration::ZERO,
-            }
+        }
+        let remaining = bucket.tokens.max(0.0).floor() as u32;
+        let reset_seconds =
+            ((self.burst - bucket.tokens).max(0.0) / self.requests_per_second).max(0.0);
+        let reset_after = Duration::from_secs_f64(reset_seconds);
+        let retry_after = if allowed {
+            Duration::ZERO
         } else {
             let missing = (1.0 - bucket.tokens).max(0.0);
-            let wait_seconds = missing / self.requests_per_second;
-            RateLimitDecision {
-                allowed: false,
-                retry_after: Duration::from_secs_f64(wait_seconds.max(0.001)),
-            }
+            Duration::from_secs_f64((missing / self.requests_per_second).max(0.001))
+        };
+        RateLimitSnapshot {
+            allowed,
+            retry_after,
+            limit: self.burst as u32,
+            remaining,
+            reset_after,
         }
     }
 }

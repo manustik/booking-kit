@@ -16,7 +16,7 @@ use axum::routing::{get, post};
 use booking_core::BookingService;
 use std::sync::Arc;
 
-pub use backend::{Backend, CreatedApiKey, IdempotencyBegin, SweepReport};
+pub use backend::{ApiKeySummary, Backend, CreatedApiKey, IdempotencyBegin, SweepReport};
 pub use error::{ApiError, FieldError, ProblemDetails};
 pub use metrics::{HTTP_LATENCY_BUCKETS_SECONDS, Metrics};
 pub use rate_limit::{RateLimitDecision, RateLimiter};
@@ -73,10 +73,7 @@ pub fn build_router_with_rate_limit(
     rate_limiter: Option<RateLimiter>,
 ) -> Router {
     let state = AppState::with_rate_limiter(service, rate_limiter.map(Arc::new));
-    Router::new()
-        .route("/healthz", get(routes::healthz))
-        .route("/readyz", get(routes::readyz))
-        .route("/metrics", get(routes::metrics))
+    let api = Router::new()
         .route(
             "/v1/resources",
             post(routes::create_resource).get(routes::list_resources),
@@ -111,7 +108,21 @@ pub fn build_router_with_rate_limit(
         )
         .route("/v1/bookings/{id}/complete", post(routes::complete_booking))
         .route("/v1/bookings/{id}/no-show", post(routes::no_show_booking))
-        .route("/v1/events", get(routes::list_events))
+        .route("/v1/events", get(routes::list_events));
+    // Rate limiting only wraps authenticated `/v1` routes (never health probes or `/metrics`).
+    let api = if state.rate_limiter().is_some() {
+        api.layer(middleware::from_fn_with_state(
+            state.clone(),
+            routes::enforce_rate_limit,
+        ))
+    } else {
+        api
+    };
+    Router::new()
+        .route("/healthz", get(routes::healthz))
+        .route("/readyz", get(routes::readyz))
+        .route("/metrics", get(routes::metrics))
+        .merge(api)
         .layer(DefaultBodyLimit::max(64 * 1024))
         .layer(middleware::from_fn_with_state(
             state.clone(),

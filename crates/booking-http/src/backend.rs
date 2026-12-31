@@ -27,6 +27,15 @@ pub struct CreatedApiKey {
     pub key: String,
 }
 
+/// Public metadata for an API key (never includes the token or its hash).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApiKeySummary {
+    pub id: Uuid,
+    pub label: Option<String>,
+    pub created_at: Timestamp,
+    pub revoked_at: Option<Timestamp>,
+}
+
 /// Summary returned by [`Backend::sweep`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SweepReport {
@@ -50,6 +59,10 @@ pub enum IdempotencyBegin {
 
 fn db_backend(err: sqlx::Error) -> StoreError {
     StoreError::Backend(err.to_string())
+}
+
+fn ms_timestamp(millis: i64) -> Result<Timestamp, StoreError> {
+    Timestamp::from_millisecond(millis).map_err(|err| StoreError::Backend(err.to_string()))
 }
 
 /// SHA-256 of an API key or idempotency request body.
@@ -306,6 +319,149 @@ impl Backend {
                 Ok(tenant.map(TenantId::from_uuid))
             }
         }
+    }
+
+    /// Lists every API key of `tenant` (active and revoked), newest first.
+    pub async fn list_api_keys(&self, tenant: TenantId) -> Result<Vec<ApiKeySummary>, StoreError> {
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let rows = sqlx::query(
+                    "SELECT id, label, created_at_us, revoked_at_us FROM api_keys \
+                     WHERE tenant_id = ? ORDER BY created_at_us DESC, id ASC",
+                )
+                .bind(tenant.to_string())
+                .fetch_all(store.pool())
+                .await
+                .map_err(db_backend)?;
+                let mut keys = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let raw_id: String = row.try_get("id").map_err(db_backend)?;
+                    let id = Uuid::parse_str(&raw_id).map_err(|err| {
+                        StoreError::Backend(format!("invalid api key id in api_keys: {err}"))
+                    })?;
+                    let created_us: i64 = row.try_get("created_at_us").map_err(db_backend)?;
+                    let revoked_us: Option<i64> =
+                        row.try_get("revoked_at_us").map_err(db_backend)?;
+                    keys.push(ApiKeySummary {
+                        id,
+                        label: row.try_get("label").map_err(db_backend)?,
+                        created_at: ms_timestamp(created_us / 1000)?,
+                        revoked_at: revoked_us.map(|us| ms_timestamp(us / 1000)).transpose()?,
+                    });
+                }
+                Ok(keys)
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let rows = sqlx::query(
+                    "SELECT id, label, created_at, revoked_at FROM api_keys \
+                     WHERE tenant_id = $1 ORDER BY created_at DESC, id ASC",
+                )
+                .bind(tenant.as_uuid())
+                .fetch_all(store.pool())
+                .await
+                .map_err(db_backend)?;
+                let mut keys = Vec::with_capacity(rows.len());
+                for row in rows {
+                    let created: DateTime<Utc> = row.try_get("created_at").map_err(db_backend)?;
+                    let revoked: Option<DateTime<Utc>> =
+                        row.try_get("revoked_at").map_err(db_backend)?;
+                    keys.push(ApiKeySummary {
+                        id: row.try_get("id").map_err(db_backend)?,
+                        label: row.try_get("label").map_err(db_backend)?,
+                        created_at: ms_timestamp(created.timestamp_millis())?,
+                        revoked_at: revoked
+                            .map(|ts| ms_timestamp(ts.timestamp_millis()))
+                            .transpose()?,
+                    });
+                }
+                Ok(keys)
+            }
+        }
+    }
+
+    /// Atomically revokes `key_id` and creates a replacement key for the same tenant.
+    /// Returns `None` when the key does not exist for that tenant or is already revoked.
+    pub async fn rotate_api_key(
+        &self,
+        tenant: TenantId,
+        key_id: Uuid,
+        label: Option<&str>,
+        now: Timestamp,
+    ) -> Result<Option<CreatedApiKey>, StoreError> {
+        let new_id = Uuid::new_v4();
+        let token = generate_token();
+        let hash = hash_bytes(token.as_bytes());
+        match self {
+            #[cfg(feature = "store-sqlite")]
+            Backend::Sqlite(store) => {
+                let mut tx = store.pool().begin().await.map_err(db_backend)?;
+                let revoked = sqlx::query(
+                    "UPDATE api_keys SET revoked_at_us = ? \
+                     WHERE id = ? AND tenant_id = ? AND revoked_at_us IS NULL",
+                )
+                .bind(now.as_microsecond())
+                .bind(key_id.to_string())
+                .bind(tenant.to_string())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_backend)?
+                .rows_affected();
+                if revoked == 0 {
+                    return Ok(None);
+                }
+                sqlx::query(
+                    "INSERT INTO api_keys (id, tenant_id, key_hash, label, created_at_us) \
+                     VALUES (?, ?, ?, ?, ?)",
+                )
+                .bind(new_id.to_string())
+                .bind(tenant.to_string())
+                .bind(hash)
+                .bind(label)
+                .bind(now.as_microsecond())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_backend)?;
+                tx.commit().await.map_err(db_backend)?;
+            }
+            #[cfg(feature = "store-postgres")]
+            Backend::Postgres(store) => {
+                let mut tx = store.pool().begin().await.map_err(db_backend)?;
+                let revoked = sqlx::query(
+                    "UPDATE api_keys SET revoked_at = $1 \
+                     WHERE id = $2 AND tenant_id = $3 AND revoked_at IS NULL",
+                )
+                .bind(pg_ts(now)?)
+                .bind(key_id)
+                .bind(tenant.as_uuid())
+                .execute(&mut *tx)
+                .await
+                .map_err(db_backend)?
+                .rows_affected();
+                if revoked == 0 {
+                    return Ok(None);
+                }
+                sqlx::query(
+                    "INSERT INTO api_keys (id, tenant_id, key_hash, label, created_at) \
+                     VALUES ($1, $2, $3, $4, $5)",
+                )
+                .bind(new_id)
+                .bind(tenant.as_uuid())
+                .bind(hash)
+                .bind(label)
+                .bind(pg_ts(now)?)
+                .execute(&mut *tx)
+                .await
+                .map_err(db_backend)?;
+                tx.commit().await.map_err(db_backend)?;
+            }
+        }
+        Ok(Some(CreatedApiKey {
+            id: new_id,
+            tenant_id: tenant,
+            key: token,
+        }))
     }
 
     /// Starts (or looks up) an idempotent operation. See [`IdempotencyBegin`].

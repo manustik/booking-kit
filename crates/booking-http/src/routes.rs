@@ -38,6 +38,7 @@ const IDEMPOTENCY_KEY_HEADER: &str = "idempotency-key";
 // ---------------------------------------------------------------------------------------------
 
 /// Extractor that resolves `Authorization: Bearer <api-key>` to its tenant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthTenant(pub TenantId);
 
 impl FromRequestParts<AppState> for AuthTenant {
@@ -47,6 +48,10 @@ impl FromRequestParts<AppState> for AuthTenant {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        // The rate-limit middleware resolves and caches the tenant before the handler runs.
+        if let Some(tenant) = parts.extensions.get::<AuthTenant>() {
+            return Ok(*tenant);
+        }
         let Some(header_value) = parts
             .headers
             .get(header::AUTHORIZATION)
@@ -329,6 +334,75 @@ fn valid_request_id(value: &str) -> Option<String> {
         .then(|| value.to_owned())
 }
 
+/// Parsed W3C `traceparent` header (version-format `trace-id-parent-id-flags`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct TraceParent {
+    trace_id: String,
+    span_id: String,
+    flags: u8,
+}
+
+fn is_lower_hex(value: &str) -> bool {
+    value
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
+
+/// Parses a W3C `traceparent` value. Version `00` is parsed strictly (exactly four fields);
+/// higher versions (`01`..=`fe`) accept and ignore trailing fields, as required by the spec.
+/// All-zero trace/span ids, uppercase hex, wrong lengths and version `ff` are rejected.
+fn parse_traceparent(raw: &str) -> Option<TraceParent> {
+    let mut parts = raw.split('-');
+    let version = parts.next()?;
+    let trace_id = parts.next()?;
+    let span_id = parts.next()?;
+    let flags = parts.next()?;
+    if version.len() != 2 || !is_lower_hex(version) || version == "ff" {
+        return None;
+    }
+    if version == "00" && parts.next().is_some() {
+        return None;
+    }
+    if trace_id.len() != 32 || span_id.len() != 16 || flags.len() != 2 {
+        return None;
+    }
+    if !is_lower_hex(trace_id) || !is_lower_hex(span_id) || !is_lower_hex(flags) {
+        return None;
+    }
+    if trace_id.bytes().all(|byte| byte == b'0') || span_id.bytes().all(|byte| byte == b'0') {
+        return None;
+    }
+    Some(TraceParent {
+        trace_id: trace_id.to_owned(),
+        span_id: span_id.to_owned(),
+        flags: u8::from_str_radix(flags, 16).ok()?,
+    })
+}
+
+/// Makes the incoming W3C trace context the parent of the request span (only effective when the
+/// OpenTelemetry tracing layer is installed).
+#[cfg(feature = "otel")]
+fn attach_trace_parent(span: &tracing::Span, parent: &TraceParent) {
+    use opentelemetry::trace::{
+        SpanContext, SpanId, TraceContextExt, TraceFlags, TraceId, TraceState,
+    };
+    use tracing_opentelemetry::OpenTelemetrySpanExt;
+
+    let Ok(trace_id) = TraceId::from_hex(&parent.trace_id) else {
+        return;
+    };
+    let Ok(span_id) = SpanId::from_hex(&parent.span_id) else {
+        return;
+    };
+    let flags = if parent.flags & 0x01 != 0 {
+        TraceFlags::SAMPLED
+    } else {
+        TraceFlags::default()
+    };
+    let span_context = SpanContext::new(trace_id, span_id, flags, true, TraceState::default());
+    let _ = span.set_parent(opentelemetry::Context::new().with_remote_span_context(span_context));
+}
+
 /// Returns the W3C trace context id (`32 hex chars`) for a span when an OpenTelemetry layer is
 /// active, or `None` otherwise.
 #[cfg(feature = "otel")]
@@ -356,6 +430,68 @@ fn trace_context(_span: &tracing::Span) -> Option<(String, String)> {
     None
 }
 
+/// Extracts the bearer token from `Authorization` when the header uses the `Bearer` scheme.
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let token = value.strip_prefix("Bearer ")?.trim();
+    (!token.is_empty()).then_some(token)
+}
+
+fn apply_rate_limit_headers(
+    headers: &mut HeaderMap,
+    snapshot: &crate::rate_limit::RateLimitSnapshot,
+) {
+    let reset_seconds =
+        snapshot.reset_after.as_secs() + u64::from(snapshot.reset_after.subsec_nanos() > 0);
+    let values = [
+        ("ratelimit-limit", snapshot.limit.to_string()),
+        ("ratelimit-remaining", snapshot.remaining.to_string()),
+        ("ratelimit-reset", reset_seconds.to_string()),
+    ];
+    for (name, value) in values {
+        if let Ok(value) = HeaderValue::from_str(&value) {
+            headers.insert(HeaderName::from_static(name), value);
+        }
+    }
+}
+
+/// Per-tenant rate-limit middleware for `/v1` routes. It resolves the API key once, consumes a
+/// token, exposes the tenant to [`AuthTenant`] through request extensions and adds
+/// `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` headers to allowed and rejected
+/// responses. Unauthenticated requests fall through to the normal 401 path without consuming a
+/// token; health endpoints and `/metrics` are not wrapped by this middleware.
+pub(crate) async fn enforce_rate_limit(
+    State(state): State<AppState>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let Some(limiter) = state.rate_limiter() else {
+        return next.run(request).await;
+    };
+    let Some(token) = bearer_token(request.headers()).map(str::to_owned) else {
+        return next.run(request).await;
+    };
+    match state.service().store().lookup_api_key(&token).await {
+        Ok(Some(tenant)) => {
+            let snapshot = limiter.check_snapshot(tenant);
+            if !snapshot.allowed {
+                let mut response = ApiError::rate_limited(snapshot.retry_after).into_response();
+                apply_rate_limit_headers(response.headers_mut(), &snapshot);
+                return response;
+            }
+            request.extensions_mut().insert(AuthTenant(tenant));
+            let mut response = next.run(request).await;
+            apply_rate_limit_headers(response.headers_mut(), &snapshot);
+            response
+        }
+        Ok(None) => next.run(request).await,
+        Err(err) => {
+            tracing::error!(error = %err, "API key lookup failed");
+            ApiError::internal("authentication backend unavailable").into_response()
+        }
+    }
+}
+
 /// Middleware that records Prometheus counters/latency, propagates request and trace ids and
 /// emits one structured log line per request inside an `http_request` span.
 pub(crate) async fn track_metrics(
@@ -373,6 +509,11 @@ pub(crate) async fn track_metrics(
         .and_then(|value| value.to_str().ok())
         .and_then(valid_request_id)
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let incoming_traceparent = request
+        .headers()
+        .get("traceparent")
+        .and_then(|value| value.to_str().ok())
+        .and_then(parse_traceparent);
     let span = tracing::info_span!(
         "http_request",
         "otel.kind" = "server",
@@ -382,6 +523,12 @@ pub(crate) async fn track_metrics(
         "http.response.status_code" = tracing::field::Empty,
         "otel.status_code" = tracing::field::Empty,
     );
+    #[cfg(feature = "otel")]
+    if let Some(parent) = incoming_traceparent.as_ref() {
+        attach_trace_parent(&span, parent);
+    }
+    #[cfg(not(feature = "otel"))]
+    let _ = &incoming_traceparent;
     let started = std::time::Instant::now();
     let mut response = next.run(request).instrument(span.clone()).await;
     let elapsed = started.elapsed();
@@ -1315,3 +1462,45 @@ pub fn openapi() -> utoipa::openapi::OpenApi {
 // Silence unused-import warnings when a feature subset is compiled.
 #[allow(dead_code)]
 fn _dto_anchors(_: Option<AvailabilityQuery>) {}
+
+#[cfg(test)]
+mod traceparent_tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_w3c_traceparent() {
+        let parsed = parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
+            .expect("valid traceparent");
+        assert_eq!(parsed.trace_id, "4bf92f3577b34da6a3ce929d0e0e4736");
+        assert_eq!(parsed.span_id, "00f067aa0ba902b7");
+        assert_eq!(parsed.flags, 1);
+        assert_eq!(
+            parse_traceparent("00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-00")
+                .expect("unsampled")
+                .flags,
+            0
+        );
+        // Future versions may carry extra fields.
+        assert!(
+            parse_traceparent("01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra")
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn rejects_malformed_traceparent_values() {
+        for invalid in [
+            "",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra",
+            "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+            "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+            "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e473g-00f067aa0ba902b7-01",
+            "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-1",
+        ] {
+            assert!(parse_traceparent(invalid).is_none(), "{invalid:?}");
+        }
+    }
+}

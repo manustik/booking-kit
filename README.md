@@ -191,8 +191,11 @@ Operations: `POST /v1/bookings/{id}/reschedule` (atomic, idempotent), `DELETE /v
 `BOOKING_*`/`LOG_FORMAT` environment variables (or the standard signal-specific `OTEL_*` endpoint
 variables), plus
 an optional in-process per-tenant rate limiter (`--rate-limit-rps`, `--rate-limit-burst`,
-returning `429 rate_limited` with `Retry-After`). Every response carries `x-request-id` (and
-`traceparent` when tracing is enabled). Backup/restore, tuning, observability and security notes
+returning `429 rate_limited` with `Retry-After` and `RateLimit-Limit`/`RateLimit-Remaining`/
+`RateLimit-Reset` headers when enabled), and `bookingd api-key create|list|rotate|revoke`. Every
+response carries `x-request-id` (and `traceparent` when tracing is enabled; a valid incoming W3C
+`traceparent` becomes the parent of the request span). Backup/restore, tuning, observability and
+security notes
 live in [`docs/06-operations.md`](docs/06-operations.md).
 
 ## Reference product: Pista Pádel Club

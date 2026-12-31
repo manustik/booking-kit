@@ -116,7 +116,11 @@ command is safe to run online (short transactions, no table locks beyond row loc
 - **Request and trace correlation** - every response carries `x-request-id`: a client-supplied
   value (1-128 chars of `A-Za-z0-9._-`) is echoed, otherwise `bookingd` generates a UUID. The same
   id appears in the request log line. When trace export is enabled, responses also carry a W3C
-  `traceparent` header and log lines include the 32-hex `trace_id`.
+  `traceparent` header and log lines include the 32-hex `trace_id`; a valid incoming W3C
+  `traceparent` (version `00`, lowercase hex, non-zero trace/span ids) becomes the parent of the
+  `http_request` span, so downstream services and the exported trace share the same trace id.
+  Malformed values (wrong length, uppercase hex, all-zero ids, version `ff`) are ignored and a new
+  trace is started; an unsampled parent (`flags` `00`) is propagated as unsampled.
 - **OpenTelemetry (optional, OTLP/HTTP)** - three independent signals, all exported as OTLP/HTTP
   protobuf with resource service name `OTEL_SERVICE_NAME` or `bookingd`; full endpoint URLs are
   used verbatim and validated at startup (`http://` or `https://` with a host, no whitespace):
@@ -198,9 +202,13 @@ command is safe to run online (short transactions, no table locks beyond row loc
   `build_router_with_rate_limit` and `RateLimiter`.
 - **Rate limiting**: when `--rate-limit-rps` is set, every authenticated `/v1` request consumes one
   token from a per-tenant token bucket that refills at RPS up to `--rate-limit-burst` (default RPS).
-  Exhausted buckets return `429` `application/problem+json` with `code: "rate_limited"` and a
-  `Retry-After` header in seconds. `/healthz`, `/readyz` and `/metrics` are not limited. The limiter
-  is in-process and per replica: use a reverse proxy for global/IP limits and for multiple replicas.
+  Every authenticated `/v1` response carries `RateLimit-Limit` (burst), `RateLimit-Remaining`
+  (tokens left after this request) and `RateLimit-Reset` (delta-seconds until the bucket is full).
+  Exhausted buckets return `429` `application/problem+json` with `code: "rate_limited"`,
+  `Retry-After` and the same `RateLimit-*` headers. `/healthz`, `/readyz` and `/metrics` are not
+  limited and carry no `RateLimit-*` headers; unauthenticated requests still get the normal `401`
+  without consuming a token. The limiter is in-process and per replica: use a reverse proxy for
+  global/IP limits and for multiple replicas.
 
 ## Automation companion
 
@@ -300,14 +308,18 @@ ceiling.
 - **TLS and network**: terminate TLS in front of `bookingd` (reverse proxy) unless it only listens
   on a private network; do not expose the SQLite file or PostgreSQL port publicly.
 - **Rate limiting and timeouts**: `bookingd` has an optional in-process per-tenant token bucket
-  (`--rate-limit-rps` / `--rate-limit-burst`, off by default, `429 rate_limited` + `Retry-After`).
+  (`--rate-limit-rps` / `--rate-limit-burst`, off by default, `429 rate_limited` + `Retry-After` +
+  `RateLimit-*` headers).
   Because it is per replica and tenant-scoped, also configure per-IP/global limits, connection
   limits and request/read timeouts at the reverse proxy (or a service mesh).
 - **API keys**: 256-bit random keys prefixed with `bk_`, shown once by `bookingd api-key create`;
-  only their SHA-256 hash and metadata are stored. Revoke with
-  `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` (immediate effect). Rotate by
-  creating a new key and revoking the old one. Never log or commit keys; treat the local SQLite
-  database as sensitive because it contains key hashes and customer metadata.
+  only their SHA-256 hash and metadata are stored. `bookingd api-key list --tenant <tenant-uuid>`
+  prints id, status (`active`/`revoked`), timestamps and label but never a token or hash.
+  `bookingd api-key rotate --tenant <tenant-uuid> --id <key-uuid> [--label <label>]` atomically
+  revokes the old key and prints the new id + token once (both changes commit together or neither
+  does). `bookingd api-key revoke --tenant <tenant-uuid> --id <key-uuid>` revokes immediately.
+  Never log or commit keys; treat the local SQLite database as sensitive because it contains key
+  hashes and customer metadata.
 - **Tenant isolation**: the tenant always comes from the authenticated API key, never from the URL
   or body; cross-tenant ids return `404 not_found` without revealing existence. Legacy/unknown
   routes do not leak stack traces; errors use RFC 9457 `application/problem+json` and internal

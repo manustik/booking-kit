@@ -220,6 +220,12 @@ enum ApiKeyCommand {
         #[arg(long)]
         label: Option<String>,
     },
+    /// List API keys for a tenant (id, status, timestamps and label; never the token).
+    List {
+        /// Tenant UUID the keys belong to.
+        #[arg(long)]
+        tenant: TenantId,
+    },
     /// Revoke an API key (takes effect immediately; the token stops authenticating).
     Revoke {
         /// Tenant UUID the key belongs to.
@@ -228,6 +234,18 @@ enum ApiKeyCommand {
         /// API key id printed by `api-key create`.
         #[arg(long)]
         id: Uuid,
+    },
+    /// Atomically revoke an API key and create its replacement. The new token is printed once.
+    Rotate {
+        /// Tenant UUID the key belongs to.
+        #[arg(long)]
+        tenant: TenantId,
+        /// Existing (non-revoked) API key id to replace.
+        #[arg(long)]
+        id: Uuid,
+        /// Optional label for the replacement key.
+        #[arg(long)]
+        label: Option<String>,
     },
 }
 
@@ -279,6 +297,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("token (shown once, store it securely): {}", created.key);
         }
         Command::ApiKey {
+            command: ApiKeyCommand::List { tenant },
+        } => {
+            let keys = backend.list_api_keys(tenant).await?;
+            if keys.is_empty() {
+                println!("no API keys for tenant {tenant}");
+            }
+            for key in keys {
+                let status = if key.revoked_at.is_some() {
+                    "revoked"
+                } else {
+                    "active"
+                };
+                let created = key.created_at;
+                let revoked = key
+                    .revoked_at
+                    .map(|value| value.to_string())
+                    .unwrap_or_else(|| "-".to_owned());
+                let label = key.label.as_deref().unwrap_or("-");
+                println!(
+                    "{} {status} created={created} revoked={revoked} label={label}",
+                    key.id
+                );
+            }
+        }
+        Command::ApiKey {
             command: ApiKeyCommand::Revoke { tenant, id },
         } => {
             let revoked = backend
@@ -289,6 +332,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 return Err("API key not found for that tenant (or already revoked)".into());
             }
+        }
+        Command::ApiKey {
+            command: ApiKeyCommand::Rotate { tenant, id, label },
+        } => {
+            let created = backend
+                .rotate_api_key(tenant, id, label.as_deref(), SystemClock.now())
+                .await?;
+            let Some(created) = created else {
+                return Err("API key not found for that tenant (or already revoked)".into());
+            };
+            println!(
+                "rotated API key: revoked id={id} created API key id={} tenant={}",
+                created.id, created.tenant_id
+            );
+            println!("token (shown once, store it securely): {}", created.key);
         }
         Command::Sweep {
             outbox_retention_days,
