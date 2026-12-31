@@ -79,6 +79,7 @@ cargo doc --no-deps --workspace --locked --open
 mdbook build docs-site                               # docs site (mdBook 0.5.4); output gitignored
 cargo bench -p booking-core --bench core            # Criterion benchmarks (release build)
 cargo bench -p booking-core --bench core -- --quick # fast smoke run
+cargo bench -p booking-http --bench http -- --quick # in-process HTTP + SQLite smoke run
 
 # Public HTTP contract: test fails when openapi.json drifts from the handlers.
 cargo test -p booking-http --test api openapi_document_matches_committed_contract
@@ -145,7 +146,7 @@ CI jobs in `.github/workflows/ci.yml`:
 | `postgres 15`, `postgres 16`, `postgres 18` | The same PostgreSQL suites against older and newer supported majors. |
 | `cargo-deny` | Licenses, advisories, bans and registry sources (`deny.toml`). |
 | `fuzz` | Installs nightly + cargo-fuzz and smoke-runs each target for 2,000 inputs (`fuzz/`, see below). |
-| `bench` | Compiles and smoke-runs the Criterion benchmarks (`cargo bench -p booking-core --bench core -- --quick`). |
+| `bench` | Compiles and smoke-runs the Criterion benchmarks (`booking-core` and `booking-http`, both with `--quick`). |
 | `docker` | Validates the observability stack Compose overlay + Prometheus config/rules (`promtool`), builds the `bookingd` image, runs it against PostgreSQL and smoke-tests the API. |
 
 Scheduled and manual workflows:
