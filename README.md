@@ -269,6 +269,7 @@ cargo build -p booking-http --locked
 node scripts/load-test.mjs --bookingd target/debug/bookingd --requests 400 --concurrency 16
 node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 cargo bench -p booking-core --bench core -- --quick
+cargo bench -p booking-http --bench http -- --quick
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo fmt --all -- --check
 cargo doc --no-deps --workspace --locked

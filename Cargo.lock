@@ -280,6 +280,7 @@ dependencies = [
  "booking-store-postgres",
  "booking-store-sqlite",
  "clap",
+ "criterion",
  "http-body-util",
  "jiff",
  "opentelemetry",

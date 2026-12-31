@@ -39,6 +39,7 @@ node scripts/load-test.mjs --bookingd target/debug/bookingd
 node scripts/restore-drill.mjs --bookingd target/debug/bookingd
 node --test examples/padel-club/test/product.test.mjs   # needs bookingd built (BOOKINGD_BIN optional)
 cargo bench -p booking-core --bench core --locked -- --quick
+cargo bench -p booking-http --bench http --locked -- --quick    # in-process router + SQLite (needs store-sqlite)
 cargo llvm-cov --workspace --locked --summary-only              # optional locally (>=60% lines)
 cargo mutants -p booking-core -f crates/booking-core/src/availability.rs --timeout 30 --baseline=skip
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --locked

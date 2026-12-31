@@ -320,7 +320,9 @@ jobs:
           key: bench
 
       - name: Compile and smoke-run benchmarks (Criterion --quick)
-        run: cargo bench -p booking-core --bench core --locked -- --quick
+        run: |
+          cargo bench -p booking-core --bench core --locked -- --quick
+          cargo bench -p booking-http --bench http --locked -- --quick
 
   docker:
     name: docker

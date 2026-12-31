@@ -17,6 +17,11 @@ publish = true
 name = "bookingd"
 path = "src/main.rs"
 
+[[bench]]
+name = "http"
+harness = false
+required-features = ["store-sqlite"]
+
 [features]
 default = ["store-sqlite", "otel"]
 store-sqlite = ["dep:booking-store-sqlite", "sqlx/sqlite"]
@@ -54,6 +59,7 @@ utoipa.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 http-body-util.workspace = true
 tempfile.workspace = true
 tower.workspace = true
